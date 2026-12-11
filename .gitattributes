@@ -1,0 +1,5 @@
+# 统一换行：仓库内使用 LF，避免 Windows 上产生噪声 diff
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

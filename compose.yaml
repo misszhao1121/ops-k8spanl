@@ -1,0 +1,22 @@
+services:
+  guanxing:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DEMO_MODE: "${DEMO_MODE:-1}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      AGENT_TOKEN: "${AGENT_TOKEN:-}"
+      MONITOR_ENABLED: "${MONITOR_ENABLED:-0}"
+      ALLOW_PRIVATE_MONITORS: "${ALLOW_PRIVATE_MONITORS:-0}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+      # K8S 可视化管理：默认只读，开启写操作请设为 1
+      K8S_ALLOW_MUTATIONS: "${K8S_ALLOW_MUTATIONS:-0}"
+      K8S_ALLOW_FILE_IMPORT: "${K8S_ALLOW_FILE_IMPORT:-0}"
+      K8S_ALLOW_EXPORT: "${K8S_ALLOW_EXPORT:-0}"
+      K8S_ALLOW_HTTP_CLUSTERS: "${K8S_ALLOW_HTTP_CLUSTERS:-0}"
+    volumes:
+      - guanxing_data:/app/data
