@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const net = require('node:net');
 const dns = require('node:dns').promises;
 const { createK8sRouter } = require('./k8s-api');
+const { createRegistryRouter } = require('./registry-api');
 
 // Tiny .env loader: no third-party dependencies, OS environment always takes priority.
 const envFile = path.join(__dirname, '.env');
@@ -84,9 +85,20 @@ function log(type, message, actor='admin') { db.logs.unshift({ id:makeId('log'),
 // K8S 可视化管理模块：集群凭据独立保存在 DATA_DIR/k8s-clusters.json，
 // 因此既不进入 store.json，也不会被 /api/state 或“备份巡检”快照带出。
 const k8s = createK8sRouter({ getDb: () => db, persist, log, DATA_DIR, env: process.env });
+const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
 function send(res, status, data, headers={}) { if(res.headersSent||res.writableEnded)return; res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', ...headers }); res.end(JSON.stringify(data)); }
 function fail(res, code, error) { return send(res, code, { error }); }
 async function body(req) { let value=''; for await (const chunk of req) { value += chunk; if (value.length>1024*1024) throw new Error('请求体过大'); } if (!value) return {}; try { return JSON.parse(value); } catch { throw new Error('JSON 格式错误'); } }
+// 二进制请求体（镜像 tar 上传）：按字节上限读取，base64 编码返回
+async function bodyBuffer(req, maxBytes) {
+  const chunks = []; let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error(`请求体过大（上限 ${Math.round(maxBytes / 1048576)}MB）`);
+    chunks.push(chunk);
+  }
+  return { buffer: Buffer.concat(chunks), size: total };
+}
 function cookie(req) { const m=(req.headers.cookie||'').match(/(?:^|;\s*)gx_session=([^;]*)/); return m?.[1] || ''; }
 function authorized(req) { if (DEMO) return true; const v=sessions.get(cookie(req)); if(!v) return false; if(v<Date.now()){sessions.delete(cookie(req));return false;} return true; }
 function requireAuth(req,res) { if (!authorized(req)) {fail(res,401,'未登录，请先登录管理后台');return false;} return true; }
@@ -130,6 +142,7 @@ const server = http.createServer(async(req,res)=>{
     }
     if(!requireAuth(req,res))return;
     if(p==='/api/k8s'||p.startsWith('/api/k8s/')){if(await k8s(req,res,url,{send,fail,readBody:body,query:url.searchParams}))return;}
+    if(p==='/api/registry'||p.startsWith('/api/registry/')){if(await registry(req,res,url,{send,fail,readBody:body,bodyBuffer,query:url.searchParams}))return;}
     if(req.method==='GET'&&p==='/api/state')return send(res,200,publicState());
     if(req.method==='GET'&&p==='/api/dashboard')return send(res,200,{...cardData(),lastEvents:db.logs.slice(0,12),highLoad:[...db.servers].sort((a,b)=>b.disk-a.disk).slice(0,5),alerts:db.alerts.filter(a=>a.status==='open').slice(0,6),inspections:db.inspections.slice(0,8),fleetMetrics:db.metrics.fleet,alertDistribution:{critical:db.alerts.filter(a=>a.level==='critical'&&a.status==='open').length,warning:db.alerts.filter(a=>a.level==='warning'&&a.status==='open').length,resolved:db.alerts.filter(a=>a.status==='resolved').length,acknowledged:db.alerts.filter(a=>a.status==='acknowledged').length}});
     if(req.method==='POST'&&p==='/api/servers'){const o=await body(req);if(!clean(o.name)||!clean(o.ip))return fail(res,400,'主机名称和 IP 必填');if(db.servers.some(s=>s.ip===clean(o.ip)))return fail(res,409,'IP 地址已存在');const obj={id:makeId('node'),name:clean(o.name),ip:clean(o.ip),group:clean(o.group)||'未分组',type:clean(o.type)||'服务器',os:clean(o.os)||'Linux',status:'offline',cpu:0,memory:0,disk:0,lastSeen:null,templateId:clean(o.templateId)||'tpl-default',tags:[],createdAt:iso()};db.servers.unshift(obj);log('server',`添加服务器 ${obj.name} (${obj.ip})`);persist();return send(res,201,obj);}
