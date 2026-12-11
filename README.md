@@ -1,4 +1,4 @@
-# 观星 Intelligent Ops · 运维管理系统
+#  Ops · 运维管理系统
 
 基于截图实现的可运行 **中文版全栈 MVP**。UI 采用原生 HTML/CSS/JS + Canvas，后端采用 Node.js 原生 HTTP 服务，**无 npm 第三方依赖**；数据持久化为 `data/store.json`，便于快速本地运行。
 
