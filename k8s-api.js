@@ -1002,6 +1002,155 @@ function createK8sRouter(deps) {
     }
   });
 
+  /* ---------- 关联资源批量保存（工作负载联动编辑） ---------- */
+  on('POST', /^\/clusters\/([\w-]+)\/related-save$/, async (req, res, url, m, { readBody, fail }) => {
+    const cluster = find(m[1]);
+    let client; try { client = clientOf(cluster); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const o = await readBody(req);
+    const items = Array.isArray(o.items) ? o.items.slice(0, 30) : [];
+    if (!items.length) return fail(res, 400, '没有要保存的关联资源');
+    const map = await discover(client);
+    const results = [];
+    for (const it of items) {
+      const kind = trim(it.kind, 60);
+      const name = assertSegment(it.name, '资源名称');
+      const ns = trim(it.namespace, 120) || cluster.namespace || 'default';
+      const patch = it.patch && typeof it.patch === 'object' ? it.patch : {};
+      if (!Object.keys(patch).length) { results.push({ kind, name, namespace: ns, ok: true, skipped: true, message: '无变更' }); continue; }
+      let info; try { info = resolveKind(map, kind); } catch (e) { results.push({ kind, name, namespace: ns, ok: false, error: e.message }); continue; }
+      try {
+        // strategic-merge-patch 不会删除缺失的键：需把被删的键显式置 null
+        let body = patch;
+        if ((info.resource === 'configmaps' || info.resource === 'secrets') && patch.data && typeof patch.data === 'object') {
+          try {
+            const cur = await client.request(buildPath(info, ns, name, ''), { timeout: 12000 });
+            const curData = cur && cur.data && typeof cur.data === 'object' ? cur.data : {};
+            const nextData = patch.data;
+            const removed = Object.keys(curData).filter((k) => !(k in nextData));
+            if (removed.length) {
+              const merged = { ...nextData };
+              for (const k of removed) merged[k] = null;   // null 表示删除该键
+              body = { ...patch, data: merged };
+            }
+          } catch { /* 读取当前对象失败则按原样提交 */ }
+        }
+        const object = await client.request(buildPath(info, info.namespaced ? ns : '', name, ''), {
+          method: 'PATCH', body,
+          contentType: 'application/strategic-merge-patch+json', timeout: 20000
+        });
+        results.push({ kind, name, namespace: ns, ok: true });
+        if (audit) audit.record({
+          ...actorOf(req), category: 'k8s', action: 'update-related-resource',
+          target: `${info.kind} ${ns}/${name}`, targetKind: info.kind, namespace: ns, clusterId: cluster.id,
+          result: 'success', message: '关联资源随工作负载一并更新',
+          changes: Object.keys(patch).map((k) => ({ field: k, from: '', to: '' }))
+        });
+      } catch (e) {
+        results.push({ kind, name, namespace: ns, ok: false, error: trim(e.message, 200) });
+        if (audit) audit.record({
+          ...actorOf(req), category: 'k8s', action: 'update-related-resource',
+          target: `${info.kind} ${ns}/${name}`, targetKind: info.kind, namespace: ns, clusterId: cluster.id,
+          result: 'failed', message: trim(e.message, 200)
+        });
+      }
+    }
+    const okCount = results.filter((r) => r.ok).length;
+    const failed = results.filter((r) => !r.ok);
+    log('k8s', `关联资源保存：成功 ${okCount}/${results.length}`, 'k8s');
+    return { ok: failed.length === 0, total: results.length, succeeded: okCount, results };
+  });
+
+  /* ---------- 读取工作负载的关联资源（ConfigMap / Secret / Service / PVC / Ingress） ---------- */
+  on('GET', /^\/clusters\/([\w-]+)\/related$/, async (req, res, url, m, { query, fail }) => {
+    const cluster = find(m[1]);
+    let client; try { client = clientOf(cluster); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const kind = trim(query.get('kind'), 60) || 'deployments';
+    const name = assertSegment(query.get('name'), '资源名称');
+    const ns = trim(query.get('namespace'), 120) || cluster.namespace || 'default';
+    let info; try { info = resolveKind(await discover(client), kind); } catch (e) { return fail(res, e.status || 400, e.message); }
+    let obj;
+    try { obj = await client.request(buildPath(info, info.namespaced ? ns : '', name, ''), { timeout: 20000 }); }
+    catch (e) { return fail(res, e.status || 400, e.message); }
+    const spec = obj.spec || {};
+    const podSpec = (spec.jobTemplate && spec.jobTemplate.spec && spec.jobTemplate.spec.template && spec.jobTemplate.spec.template.spec) || spec.template && spec.template.spec || {};
+    const podMeta = (spec.jobTemplate && spec.jobTemplate.spec && spec.jobTemplate.spec.template && spec.jobTemplate.spec.template.metadata) || (spec.template && spec.template.metadata) || {};
+
+    // 1) ConfigMap / Secret 引用：来自 volume、envFrom、env.valueFrom
+    const cmNames = new Set();
+    const secretNames = new Set();
+    for (const v of (podSpec.volumes || [])) {
+      if (v.configMap && v.configMap.name) cmNames.add(v.configMap.name);
+      if (v.secret && v.secret.secretName) secretNames.add(v.secret.secretName);
+      if (v.projected && Array.isArray(v.projected.sources)) {
+        for (const s of v.projected.sources) {
+          if (s.configMap && s.configMap.name) cmNames.add(s.configMap.name);
+          if (s.secret && s.secret.name) secretNames.add(s.secret.name);
+        }
+      }
+    }
+    const containers = [...(podSpec.containers || []), ...(podSpec.initContainers || [])];
+    for (const c of containers) {
+      for (const ef of (c.envFrom || [])) {
+        if (ef.configMapRef && ef.configMapRef.name) cmNames.add(ef.configMapRef.name);
+        if (ef.secretRef && ef.secretRef.name) secretNames.add(ef.secretRef.name);
+      }
+      for (const e of (c.env || [])) {
+        if (e.valueFrom && e.valueFrom.configMapKeyRef && e.valueFrom.configMapKeyRef.name) cmNames.add(e.valueFrom.configMapKeyRef.name);
+        if (e.valueFrom && e.valueFrom.secretKeyRef && e.valueFrom.secretKeyRef.name) secretNames.add(e.valueFrom.secretKeyRef.name);
+      }
+    }
+    // 2) Service：按 selector 匹配本工作负载的 Pod 标签
+    const selector = (spec.selector && spec.selector.matchLabels) || {};
+    const podLabels = podMeta.labels || {};
+    const svcCandidates = [];
+    try {
+      const list = await client.request(`/api/v1/namespaces/${ns}/services`, { timeout: 15000 });
+      for (const s of (list.items || [])) {
+        const sel = s.spec && s.spec.selector || {};
+        const keys = Object.keys(sel);
+        if (!keys.length) continue;
+        // selector 的每个键都存在于 Pod 标签且值一致 → 命中
+        const hit = keys.every((k) => podLabels[k] !== undefined && String(podLabels[k]) === String(sel[k]));
+        if (hit) svcCandidates.push({
+          name: s.metadata.name, type: s.spec.type || 'ClusterIP',
+          clusterIP: s.spec.clusterIP || '', ports: (s.spec.ports || []).map((p) => ({ name: p.name || '', port: p.port, targetPort: p.targetPort, nodePort: p.nodePort || '', protocol: p.protocol || 'TCP' })),
+          selector: sel, labels: s.metadata.labels || {}, createdAt: s.metadata.creationTimestamp
+        });
+      }
+    } catch { /* 无权限时忽略 */ }
+    // 3) PVC：来自 volume
+    const pvcNames = (podSpec.volumes || []).filter((v) => v.persistentVolumeClaim && v.persistentVolumeClaim.claimName)
+      .map((v) => ({ name: v.persistentVolumeClaim.claimName, readOnly: !!v.persistentVolumeClaim.readOnly }));
+
+    // 读取 ConfigMap / Secret 内容
+    const readCm = async (n) => {
+      try {
+        const cm = await client.request(`/api/v1/namespaces/${ns}/configmaps/${n}`, { timeout: 12000 });
+        return { name: n, exists: true, data: cm.data || {}, binaryData: Object.keys(cm.binaryData || {}), immutable: !!cm.immutable, createdAt: cm.metadata && cm.metadata.creationTimestamp };
+      } catch (e) { return { name: n, exists: false, error: trim(e.message, 120), data: {} }; }
+    };
+    const readSecret = async (n) => {
+      try {
+        const s = await client.request(`/api/v1/namespaces/${ns}/secrets/${n}`, { timeout: 12000 });
+        const raw = s.data || {};
+        const decoded = {};
+        for (const [k, v] of Object.entries(raw)) {
+          try { decoded[k] = Buffer.from(String(v), 'base64').toString('utf8'); } catch { decoded[k] = '(base64 解码失败)'; }
+        }
+        return { name: n, exists: true, type: s.type || 'Opaque', data: decoded, createdAt: s.metadata && s.metadata.creationTimestamp };
+      } catch (e) { return { name: n, exists: false, error: trim(e.message, 120), data: {} }; }
+    };
+
+    const configMaps = await Promise.all([...cmNames].map(readCm));
+    const secrets = await Promise.all([...secretNames].map(readSecret));
+    return {
+      namespace: ns,
+      workload: { kind: info.kind, name },
+      configMaps, secrets, services: svcCandidates, pvcs: pvcNames,
+      podLabels, selector
+    };
+  });
+
   /* ---------- 批量标签/注解编辑 ---------- */
   on('POST', /^\/clusters\/([\w-]+)\/batch-meta$/, async (req, res, url, m, { readBody, fail }) => {
     const cluster = find(m[1]);

@@ -842,7 +842,7 @@ async function openWorkloadEditor(kind, name, namespace) {
     </div>`;
 
   modal(`编辑 · ${kind} ${namespace}/${name}`, `
-    <div class="wl-tabs"><button class="tab active" data-wt="basic">基本信息</button><button class="tab" data-wt="containers">容器（${containers.length}${initContainers.length ? '+' + initContainers.length + ' init' : ''}）</button><button class="tab" data-wt="storage">存储卷（${F.volumes.length}）</button><button class="tab" data-wt="sched">调度与放置</button>${kind === 'Deployment' ? '<button class="tab" data-wt="update">更新策略</button>' : ''}${kind === 'DaemonSet' ? '<button class="tab" data-wt="update">更新策略</button>' : ''}${kind === 'Job' ? '<button class="tab" data-wt="job">任务参数</button>' : ''}${isCron ? '<button class="tab" data-wt="cron">定时规则</button>' : ''}<button class="tab" data-wt="yaml">Patch 预览</button></div>
+    <div class="wl-tabs"><button class="tab active" data-wt="basic">基本信息</button><button class="tab" data-wt="containers">容器（${containers.length}${initContainers.length ? '+' + initContainers.length + ' init' : ''}）</button><button class="tab" data-wt="storage">存储卷（${F.volumes.length}）</button><button class="tab" data-wt="related">关联资源</button><button class="tab" data-wt="sched">调度与放置</button>${kind === 'Deployment' ? '<button class="tab" data-wt="update">更新策略</button>' : ''}${kind === 'DaemonSet' ? '<button class="tab" data-wt="update">更新策略</button>' : ''}${kind === 'Job' ? '<button class="tab" data-wt="job">任务参数</button>' : ''}${isCron ? '<button class="tab" data-wt="cron">定时规则</button>' : ''}<button class="tab" data-wt="yaml">Patch 预览</button></div>
     <form id="wl-form" onsubmit="return false">
     <section class="wl-sec" data-sec="basic">
       <div class="wl-grid3">
@@ -868,6 +868,9 @@ async function openWorkloadEditor(kind, name, namespace) {
         </div>`).join('') || '<div class="empty">暂无存储卷</div>'}</div>
       <button class="button small" type="button" id="wl-vol-add">${I('plus')} 添加存储卷</button>
       <div class="page-notice mt12">emptyDir 无需来源；hostPath/PVC/ConfigMap/Secret 需填写来源名称。修改存储卷会影响所有挂载它的容器，请同步更新容器页签中的「挂载卷」。</div>
+    </section>
+    <section class="wl-sec" data-sec="related" style="display:none">
+      <div id="wl-related-body"><div class="empty">点击「关联资源」页签加载 ConfigMap / Secret / Service</div></div>
     </section>
     ${kind === 'DaemonSet' ? `
     <section class="wl-sec" data-sec="update" style="display:none">
@@ -1032,10 +1035,14 @@ async function openWorkloadEditor(kind, name, namespace) {
   }));
 
   // ---------- Tab 切换 ----------
+  // 关联资源页签首次打开时懒加载（避免打开编辑器就拉一堆资源）
+  const loadRelatedSection = (window.REL && window.REL.setupRelatedSection)
+    ? window.REL.setupRelatedSection(kind, name, namespace) : null;
   modalRoot.querySelectorAll('.wl-tabs .tab').forEach((tab) => tab.addEventListener('click', () => {
     modalRoot.querySelectorAll('.wl-tabs .tab').forEach((x) => x.classList.toggle('active', x === tab));
     modalRoot.querySelectorAll('.wl-sec').forEach((s) => { s.style.display = s.dataset.sec === tab.dataset.wt ? '' : 'none'; });
     if (tab.dataset.wt === 'yaml') buildPatch(true);
+    if (tab.dataset.wt === 'related' && loadRelatedSection) loadRelatedSection();
   }));
 
   const formEl = () => modalRoot.querySelector('#wl-form');
@@ -1258,11 +1265,25 @@ async function openWorkloadEditor(kind, name, namespace) {
     const { patch, hasChanges } = buildPatch(false);
     // 收集「暴露方式」→ Service 同步计划（暴露方式属于 Service 层，不在容器 patch 内）
     const svcPlan = buildServicePlan();
-    if (!hasChanges && !svcPlan) return toast('没有修改任何字段', true);
+    // 收集关联资源（ConfigMap / Secret / Service）的变更
+    const relatedPatches = (window.REL && window.REL.collectRelatedPatches)
+      ? window.REL.collectRelatedPatches(window.REL.state.data, namespace) : [];
+    if (!hasChanges && !svcPlan && !relatedPatches.length) return toast('没有修改任何字段', true);
     const svcNote = svcPlan ? `\n将同步 Service ${svcPlan.name}（${svcPlan.mode}）：${svcPlan.ports.length} 个端口。` : '';
-    if (!confirm(`确认将以上变更应用到 ${kind} ${namespace}/${name}？${svcNote}\n该操作会触发滚动更新。`)) return;
+    const relNote = relatedPatches.length ? `\n将一并保存 ${relatedPatches.length} 个关联资源：${relatedPatches.map((x) => x.kind + '/' + x.name).join('、')}` : '';
+    if (!confirm(`确认将以上变更应用到 ${kind} ${namespace}/${name}？${svcNote}${relNote}\n该操作会触发滚动更新。`)) return;
     const btn = document.getElementById('wl-save'); btn.disabled = true; btn.textContent = '应用中…';
     try {
+      // 1) 关联资源先保存（ConfigMap / Secret 内容变更不影响工作负载启动）
+      if (relatedPatches.length) {
+        const r = await kapi(`/clusters/${cid()}/related-save`, 'POST', { items: relatedPatches });
+        const failed = (r.results || []).filter((x) => !x.ok);
+        if (failed.length) {
+          throw new Error(`关联资源保存失败 ${failed.length} 个：${failed.map((f) => f.kind + '/' + f.name + '（' + (f.error || '') + '）').join('；')}`);
+        }
+        toast(`已更新 ${r.succeeded} 个关联资源`);
+      }
+      // 2) 工作负载
       if (hasChanges) {
         await kapi(`/clusters/${cid()}/object`, 'PATCH', { kind: String(kind).toLowerCase() + 's', name, namespace, patch, contentType: 'application/strategic-merge-patch+json', confirm: true });
       }
