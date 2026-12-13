@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { K8sClient, parseKubeconfig, buildConnection, yamlParse, yamlStringify, wsAccept, wsReject, channelFrame, channelParse, resizeFrame, CHANNEL, BASE64_PROTOCOL } = require('./k8s-client');
+const { ClusterCache, searchAcrossClusters } = require('./cluster-cache');
 
 /* -------------------------------- 基础工具 -------------------------------- */
 const newId = (p) => `${p}_${crypto.randomBytes(5).toString('hex')}`;
@@ -94,7 +95,12 @@ const discoveryCache = new Map();
 async function discover(client, force) {
   const key = `${client.conn.server}|${client.conn.contextName}`;
   const cached = discoveryCache.get(key);
-  if (!force && cached && Date.now() - cached.at < DISCOVERY_TTL) return cached.map;
+  if (!force && cached && Date.now() - cached.at < DISCOVERY_TTL) {
+    // 复制一份，避免调用方给 map 附加标记后污染缓存（标记不可枚举）
+    const copy = Object.assign({}, cached.map);
+    try { Object.defineProperty(copy, '_netError', { value: null, enumerable: false, configurable: true, writable: true }); } catch { /* 忽略 */ }
+    return copy;
+  }
   const map = {};
   const add = (group, version, resources) => {
     for (const it of resources || []) {
@@ -107,9 +113,15 @@ async function discover(client, force) {
       for (const alias of aliases) if (alias && !map[alias]) map[alias] = entry;
     }
   };
-  const core = await client.request('/api/v1').catch(() => null);
+  // 记录首次网络失败原因：用于区分「集群不可达」与「资源类型不存在」
+  // 只有核心 API 也失败才算集群不可达（部分集群不提供 /apis 聚合接口）
+  let netError = null;
+  const core = await client.request('/api/v1').catch((e) => { netError = netError || e; return null; });
   if (core) add('', 'v1', core.resources);
-  const groupsDoc = await client.request('/apis').catch(() => ({ groups: [] }));
+  const groupsDoc = await client.request('/apis').catch((e) => {
+    if (!core) netError = netError || e;   // 核心 API 也不可用 → 集群不可达
+    return { groups: [] };
+  });
   const preferred = (groupsDoc.groups || []).map((g) => g?.preferredVersion?.groupVersion).filter(Boolean);
   for (let i = 0; i < preferred.length; i += 10) {
     await Promise.all(preferred.slice(i, i + 10).map(async (gv) => {
@@ -117,14 +129,25 @@ async function discover(client, force) {
       if (doc?.resources) add(gv.split('/')[0], gv.split('/')[1], doc.resources);
     }));
   }
-  discoveryCache.set(key, { at: Date.now(), map });
-  return map;
-}
+  // 网络失败时不缓存发现结果：避免集群恢复后仍返回旧的空 map / 旧错误标记
+  if (!netError) discoveryCache.set(key, { at: Date.now(), map });
+  // 用不可枚举属性挂载错误标记，避免被 Object.values(map) 当成资源条目遍历
+  try { Object.defineProperty(map, '_netError', { value: netError ? (netError.message || String(netError)) : null, enumerable: false, configurable: true, writable: true }); }
+  catch { map._netError = netError ? (netError.message || String(netError)) : null; }
+  return map;}
 
 function resolveKind(map, kind) {
   const raw = String(kind || '').trim();
   const info = map[raw.toLowerCase()] || map[raw];
-  if (!info) throw httpError(`未知的资源类型「${raw}」。该集群未提供此资源，或当前凭据无权访问 /apis。可在 API 调试台中直接请求完整路径。`, 400);
+  if (!info) {
+    // 集群不可达时不要误报「未知的资源类型」：资源发现本身就失败了
+    if (map && map._netError) {
+      const msg = String(map._netError);
+      const timeout = /超时|timeout|ETIMEDOUT|ECONN/i.test(msg);
+      throw httpError(timeout ? `集群连接超时：${msg}` : `无法访问集群 API：${msg}`, 502);
+    }
+    throw httpError(`未知的资源类型「${raw}」。该集群未提供此资源，或当前凭据无权访问 /apis。可在 API 调试台中直接请求完整路径。`, 400);
+  }
   return info;
 }
 
@@ -277,6 +300,15 @@ function createK8sRouter(deps) {
   const { getDb, persist, log, env } = deps;
   const DATA_DIR = path.resolve(deps.DATA_DIR);
   const CLUSTER_FILE = path.join(DATA_DIR, 'k8s-clusters.json');
+  // 集群资源缓存：降低 apiserver 压力并支撑跨集群聚合搜索
+  const cache = new ClusterCache({ DATA_DIR, ttl: Number(env.K8S_CACHE_TTL) || 60000, log });
+  // 审计：记录 K8S 写操作（操作人 / 对象 / 动作 / 结果）
+  const audit = deps.audit || null;
+  const actorOf = (req) => ({
+    actor: (req && req.__user && req.__user.username) || 'admin',
+    actorName: (req && req.__user && (req.__user.displayName || req.__user.username)) || '管理员',
+    ip: (req && req.socket && req.socket.remoteAddress) || ''
+  });
   let clusters = load();
   const clientCache = new Map();
 
@@ -386,6 +418,52 @@ function createK8sRouter(deps) {
   /* ---------- 集群接入管理 ---------- */
   on('GET', /^\/clusters$/, async () => ({ clusters: clusters.map(viewOf), mutations: mutationsAllowed(), fileImport: env.K8S_ALLOW_FILE_IMPORT === '1', exportEnabled: env.K8S_ALLOW_EXPORT === '1' }));
 
+
+  /* ---------- 跨集群统一视图 ---------- */
+  on('GET', /^\/search$/, async (req, res, url, m, { query, fail }) => {
+    const q = trim(query.get('q'), 120);
+    const kinds = String(query.get('kinds') || 'deployments,pods,services').split(',').map((s) => s.trim()).filter(Boolean);
+    const namespace = trim(query.get('namespace'), 120);
+    const limit = Math.min(200, Number(query.get('limit')) || 50);
+    const list = clusters.filter((c) => c.enabled !== false);
+    if (!list.length) return { query: q, total: 0, results: [], clusters: 0 };
+    const loaderFor = async (c, kind, opts) => {
+      const client = clientOf(c);
+      const result = await fetchList(client, await discover(client), kind, { namespace: opts.namespace || '', limit: kind === 'pods' ? 800 : 500 });
+      return { rows: result.items, meta: result };
+    };
+    try {
+      const results = await searchAcrossClusters(cache, list, { query: q, kinds, namespace, limit, loaderFor });
+      return { query: q, kinds, total: results.length, clusters: list.length, results };
+    } catch (e) { return fail(res, e.status || 502, `跨集群搜索失败：${e.message}`); }
+  });
+
+  /* ---------- 缓存状态与手动同步 ---------- */
+  on('GET', /^\/cache$/, async () => ({
+    entries: cache.stats(),
+    clusters: clusters.map((c) => ({ id: c.id, name: c.name, server: c.server })),
+    ttl: Number(env.K8S_CACHE_TTL) || 60000
+  }));
+  on('POST', /^\/cache\/refresh$/, async (req, res, url, m, { query, fail }) => {
+    const clusterId = trim(query.get('cluster'), 60);
+    const target = clusterId ? clusters.find((c) => c.id === clusterId) : null;
+    if (clusterId && !target) return fail(res, 404, '集群不存在');
+    const list = target ? [target] : clusters;
+    let refreshed = 0, failed = 0;
+    for (const c of list) {
+      cache.clearCluster(c.id);
+      for (const kind of ['deployments', 'pods', 'services', 'nodes']) {
+        try {
+          const client = clientOf(c);
+          const result = await fetchList(client, await discover(client), kind, { limit: kind === 'pods' ? 3000 : 1500 });
+          cache.write(`${c.id}|${kind}|||${kind === 'pods' ? 3000 : 1500}`, result.items, result);
+          refreshed++;
+        } catch (e) { failed++; }
+      }
+    }
+    log('k8s', `缓存同步完成：刷新 ${refreshed} 项，失败 ${failed} 项`);
+    return { ok: true, refreshed, failed };
+  });
   on('POST', /^\/clusters$/, async (req, res, url, m, { readBody, fail }) => {
     const o = await readBody(req);
     const name = trim(o.name, 40);
@@ -546,7 +624,7 @@ function createK8sRouter(deps) {
     let client; try { client = clientOf(find(m[1]), query.get('context')); } catch (e) { return fail(res, e.status || 400, e.message); }
     const map = await discover(client, query.get('refresh') === '1');
     const uniq = new Map();
-    for (const info of Object.values(map)) if (!uniq.has(info.group + '/' + info.resource)) uniq.set(info.group + '/' + info.resource, info);
+    for (const info of Object.values(map)) { if (!info || info === map._netError) continue; if (!uniq.has(info.group + '/' + info.resource)) uniq.set(info.group + '/' + info.resource, info); }
     const groups = {};
     for (const info of uniq.values()) {
       const g = info.group || 'core';
@@ -577,10 +655,44 @@ function createK8sRouter(deps) {
     let client; try { client = clientOf(cluster, query.get('context')); } catch (e) { return fail(res, e.status || 400, e.message); }
     const kind = query.get('kind') || 'pods';
     const namespace = trim(query.get('namespace'), 120);
-    let result;
-    try { result = await fetchList(client, await discover(client), kind, { namespace, label: query.get('label'), field: query.get('field'), limit: query.get('limit') || (kind === 'pods' ? 3000 : 1500), continue: query.get('continue') }); }
-    catch (e) { return fail(res, e.status || 400, e.message); }
-    const { info, items } = result;
+    const label = query.get('label') || '';
+    const field = query.get('field') || '';
+    const limit = query.get('limit') || (kind === 'pods' ? 3000 : 1500);
+    const cont = query.get('continue') || '';
+    // 参数预检：资源类型非法时直接 400，不进入缓存（避免把参数错误缓存成集群故障）
+    // 注意：集群不可达时 discovery 会抛错，此时应报 502 而不是「未知的资源类型」
+    try {
+      const map = await discover(client);
+      resolveKind(map, kind);
+    } catch (e) {
+      if (/未知的资源类型/.test(e.message || '')) return fail(res, 400, e.message);
+      return fail(res, e.status || 502, `读取集群资源失败：${e.message}`);
+    }
+    // 缓存键：含过滤条件，避免不同过滤串用同一份缓存
+    const cacheKey = `${cluster.id}|${kind}|${namespace}|${label}|${field}|${limit}`;
+    const loader = async () => {
+      const result = await fetchList(client, await discover(client), kind, { namespace, label, field, limit, continue: cont });
+      return { rows: result.items, meta: result };
+    };
+    let entry;
+    const force = query.get('refresh') === '1';
+    try {
+      // 等待首次加载完成：否则页面首次打开会拿到空列表（缓存正在后台刷新）
+      entry = force ? await cache.refresh(cacheKey, loader) : await cache.get(cacheKey, loader, { wait: true });
+    } catch (e) { return fail(res, e.status || 400, e.message); }
+    if (entry.error && !entry.rows.length) {
+      // 参数非法（未知的资源类型等）保持 400；真正的集群读取失败用 502
+      const isBadRequest = /未知的资源类型|资源名称|命名空间/.test(entry.error);
+      if (isBadRequest) return fail(res, 400, entry.error);
+      const timeout = /超时|timeout|ETIMEDOUT|ECONN/i.test(entry.error);
+      return fail(res, 502, timeout
+        ? `集群「${cluster.name}」连接超时：${entry.error}。请检查集群网络是否可达后重试。`
+        : `读取集群资源失败：${entry.error}`);
+    }
+    // 缓存命中时 meta 保存了 fetchList 的完整返回（含 info/items/remaining）；未命中时用 rows 兜底
+    const result = (entry.meta && entry.meta.info) ? entry.meta : { items: entry.rows || [], remaining: 0, continueToken: '' };
+    const items = result.items || entry.rows || [];
+    const info = result.info || { kind: '', resource: kind, group: '', version: '', namespaced: true, verbs: [] };
     const resource = info.resource;
     const metrics = ['pods', 'nodes', 'deployments', 'statefulsets', 'daemonsets'].includes(resource) ? await collectMetrics(client) : { podUsage: {}, nodeUsage: {}, available: false };
     let rows = [];
@@ -625,7 +737,8 @@ function createK8sRouter(deps) {
     return {
       kind: info.kind, resource, group: info.group, version: info.version, namespaced: info.namespaced, verbs: info.verbs,
       namespace, rows, total: rows.length, remaining: result.remaining, continueToken: result.continueToken,
-      metricsAvailable: metrics.available, serverTime: nowIso()
+      metricsAvailable: metrics.available, serverTime: nowIso(),
+      cachedAt: entry.at || 0, stale: !!(entry.at && (Date.now() - entry.at) > (Number(env.K8S_CACHE_TTL) || 60000))
     };
   });
 
@@ -881,8 +994,137 @@ function createK8sRouter(deps) {
       const body = { kind: 'DeleteOptions', apiVersion: 'v1', propagationPolicy: ['Background', 'Foreground', 'Orphan'].includes(o.propagation) ? o.propagation : 'Background', gracePeriodSeconds: Number.isFinite(grace) ? Math.max(0, Math.min(600, grace)) : 30 };
       const result = await client.request(buildPath(info, ns, name, ''), { method: 'DELETE', body, timeout: 25000 });
       log('k8s', `删除 ${info.kind} ${ns ? ns + '/' : ''}${name}（传播 ${body.propagationPolicy}，宽限 ${body.gracePeriodSeconds}s）`, 'k8s');
+      if (audit) audit.record({ ...actorOf(req), category: 'k8s', action: 'delete-resource', target: `${info.kind} ${ns ? ns + '/' : ''}${name}`, targetKind: info.kind, namespace: ns, clusterId: find(m[1]).id, result: 'success', message: `传播策略 ${body.propagationPolicy}，宽限 ${body.gracePeriodSeconds}s` });
       return { ok: true, object: result, status: result?.status === 'Success' ? '已删除' : '删除请求已提交' };
-    } catch (e) { return fail(res, e.status || 400, e.message); }
+    } catch (e) {
+      if (audit) audit.record({ ...actorOf(req), category: 'k8s', action: 'delete-resource', target: `${info.kind} ${ns ? ns + '/' : ''}${name}`, targetKind: info.kind, namespace: ns, clusterId: find(m[1]).id, result: 'failed', message: e.message });
+      return fail(res, e.status || 400, e.message);
+    }
+  });
+
+  /* ---------- 批量标签/注解编辑 ---------- */
+  on('POST', /^\/clusters\/([\w-]+)\/batch-meta$/, async (req, res, url, m, { readBody, fail }) => {
+    const cluster = find(m[1]);
+    let client; try { client = clientOf(cluster); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const o = await readBody(req);
+    const mode = trim(o.mode, 20);                  // label | annotate
+    if (!['label', 'annotate'].includes(mode)) return fail(res, 400, 'mode 需为 label 或 annotate');
+    const items = Array.isArray(o.items) ? o.items.slice(0, 200) : [];
+    if (!items.length) return fail(res, 400, '请选择至少一个资源');
+    const patchMap = o.patch && typeof o.patch === 'object' ? o.patch : {};
+    const removeKeys = Array.isArray(o.remove) ? o.remove.map((k) => trim(k, 120)).filter(Boolean) : [];
+    if (!Object.keys(patchMap).length && !removeKeys.length) return fail(res, 400, '没有要修改的内容');
+    for (const k of Object.keys(patchMap)) {
+      if (!/^[A-Za-z0-9]([-A-Za-z0-9./_]*[A-Za-z0-9])?$/.test(k)) return fail(res, 400, `键不合法：${k}`);
+    }
+    const map = await discover(client);
+    const results = [];
+    for (const it of items) {
+      const kind = trim(it.kind, 60);
+      const name = assertSegment(it.name, '资源名称');
+      const ns = trim(it.namespace, 120) || cluster.namespace || 'default';
+      let info; try { info = resolveKind(map, kind); } catch (e) { results.push({ kind, name, namespace: ns, ok: false, error: e.message }); continue; }
+      const field = mode === 'label' ? 'labels' : 'annotations';
+      const patch = {};
+      for (const [k, v] of Object.entries(patchMap)) {
+        patch[k] = v === null || v === '' ? null : String(v).slice(0, mode === 'label' ? 200 : 4000);
+      }
+      for (const k of removeKeys) patch[k] = null;
+      try {
+        await client.request(buildPath(info, info.namespaced ? ns : '', name, ''), {
+          method: 'PATCH', body: { metadata: { [field]: patch } },
+          contentType: 'application/merge-patch+json', timeout: 20000
+        });
+        results.push({ kind, name, namespace: ns, ok: true });
+      } catch (e) {
+        results.push({ kind, name, namespace: ns, ok: false, error: trim(e.message, 200) });
+      }
+    }
+    const okCount = results.filter((r) => r.ok).length;
+    log('k8s', `批量更新 ${mode === 'label' ? '标签' : '注解'}：成功 ${okCount}/${results.length}`, 'k8s');
+    if (audit) audit.record({
+      ...actorOf(req), category: 'k8s', action: 'batch-update-meta', target: `${results.length} 个资源`,
+      namespace: '', clusterId: cluster.id, result: okCount === results.length ? 'success' : 'failed',
+      message: `批量${mode === 'label' ? '标签' : '注解'}：成功 ${okCount}/${results.length}`,
+      changes: Object.entries(patchMap).map(([k, v]) => ({ field: `${mode}.${k}`, from: '', to: v }))
+    });
+    return { ok: okCount === results.length, total: results.length, succeeded: okCount, results };
+  });
+
+  /* ---------- 克隆工作负载 ---------- */
+  on('POST', /^\/clusters\/([\w-]+)\/clone$/, async (req, res, url, m, { readBody, fail }) => {
+    const cluster = find(m[1]);
+    let client; try { client = clientOf(cluster); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const o = await readBody(req);
+    const kind = trim(o.kind, 60) || 'deployments';
+    const name = assertSegment(o.name, '资源名称');
+    const ns = trim(o.namespace, 120) || cluster.namespace || 'default';
+    const newName = trim(o.newName, 120);
+    if (!newName) return fail(res, 400, '请填写新名称');
+    if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(newName)) return fail(res, 400, '新名称需为小写字母、数字、点或短横线');
+    const map = await discover(client);
+    let info; try { info = resolveKind(map, kind); } catch (e) { return fail(res, 400, e.message); }
+    if (!['deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs', 'services'].includes(info.resource)) {
+      return fail(res, 400, `暂不支持克隆 ${info.kind}`);
+    }
+    // 目标已存在则拒绝
+    const exists = await client.request(buildPath(info, info.namespaced ? ns : '', newName, ''), { timeout: 10000 }).then(() => true).catch(() => false);
+    if (exists) return fail(res, 409, `目标 ${newName} 已存在`);
+    const src = await client.request(buildPath(info, info.namespaced ? ns : '', name, ''), { timeout: 20000 });
+    const copy = JSON.parse(JSON.stringify(src));
+    // 清理服务端生成的字段
+    delete copy.metadata.uid;
+    delete copy.metadata.resourceVersion;
+    delete copy.metadata.generation;
+    delete copy.metadata.creationTimestamp;
+    delete copy.metadata.selfLink;
+    delete copy.metadata.managedFields;
+    delete copy.metadata.ownerReferences;
+    delete copy.metadata.finalizers;
+    delete copy.status;
+    copy.metadata.name = newName;
+    copy.metadata.namespace = ns;
+    if (copy.metadata.labels) {
+      copy.metadata.labels = { ...copy.metadata.labels };
+      delete copy.metadata.labels['pod-template-hash'];
+      delete copy.metadata.labels['controller-revision-hash'];
+      if (o.stripLabels !== false) copy.metadata.labels['gx-cloned-from'] = name;
+    } else copy.metadata.labels = { 'gx-cloned-from': name };
+    if (copy.metadata.annotations) {
+      copy.metadata.annotations = { ...copy.metadata.annotations };
+      delete copy.metadata.annotations['deployment.kubernetes.io/revision'];
+      delete copy.metadata.annotations['kubectl.kubernetes.io/last-applied-configuration'];
+    }
+    // 副本数可覆盖
+    if (o.replicas !== undefined && copy.spec && copy.spec.replicas !== undefined) {
+      const r = Number(o.replicas);
+      if (!Number.isInteger(r) || r < 0 || r > 2000) return fail(res, 400, '副本数需为 0~2000 的整数');
+      copy.spec.replicas = r;
+    }
+    // 清理 Service 的 selector 与 ClusterIP
+    if (info.resource === 'services' && copy.spec) {
+      delete copy.spec.clusterIP;
+      delete copy.spec.clusterIPs;
+      if (o.newSelector !== false && copy.spec.selector) copy.spec.selector = { ...copy.spec.selector };
+    }
+    // selector 里的 app 名跟着改（Deployment 等）
+    const templateMeta = copy.spec?.template?.metadata;
+    if (templateMeta && templateMeta.labels && o.renameLabels !== false) {
+      templateMeta.labels = { ...templateMeta.labels };
+      for (const k of Object.keys(templateMeta.labels)) {
+        if (templateMeta.labels[k] === name) templateMeta.labels[k] = newName;
+      }
+    }
+    const object = await client.request(buildPath(info, info.namespaced ? ns : '', '', ''), {
+      method: 'POST', body: copy, timeout: 25000
+    });
+    log('k8s', `克隆 ${info.kind} ${ns}/${name} → ${newName}`, 'k8s');
+    if (audit) audit.record({
+      ...actorOf(req), category: 'k8s', action: 'clone-workload',
+      target: `${info.kind} ${ns}/${newName}`, targetKind: info.kind, namespace: ns, clusterId: cluster.id,
+      result: 'success', message: `克隆自 ${ns}/${name}`
+    });
+    return { ok: true, message: `已克隆 ${info.kind} ${ns}/${name} → ${newName}`, object };
   });
 
   /* ---------- 清单 apply ---------- */
@@ -936,6 +1178,7 @@ function createK8sRouter(deps) {
     if (safeActions.includes(action)) { if (!mutationsAllowed()) return fail(res, 403, '平台当前为只读模式（K8S_ALLOW_MUTATIONS=0），该操作已被阻止'); }
     else if (['drain', 'delete', 'evict', 'create'].includes(action)) { try { needConfirm(o, `${action} 属于破坏性操作，请勾选确认后重试`); } catch (e) { return fail(res, e.status, e.message); } }
     else return fail(res, 400, `不支持的操作：${action}`);
+    const auditCtx = { ...actorOf(req), category: 'k8s', action, target, targetKind: info.kind, namespace: ns, clusterId: cluster.id };
     try {
       if (action === 'scale') {
         const replicas = Number(o.replicas);
@@ -943,6 +1186,7 @@ function createK8sRouter(deps) {
         if (!['Deployment', 'StatefulSet', 'ReplicaSet', 'ReplicationController'].includes(info.kind)) return fail(res, 400, `${info.kind} 不支持调整副本数`);
         const object = await client.request(buildPath(info, ns, name, 'scale'), { method: 'PATCH', body: { spec: { replicas } }, contentType: 'application/merge-patch+json', timeout: 20000 });
         log('k8s', `调整 ${target} 副本数 → ${replicas}`, 'k8s');
+        if (audit) audit.record({ ...auditCtx, action: 'scale-workload', target, targetKind: info.kind, namespace: ns, clusterId: cluster.id, result: 'success', message: `副本数 ${replicas}`, changes: [{ field: 'spec.replicas', from: null, to: replicas }] });
         return { ok: true, action, message: `已将 ${target} 副本数调整为 ${replicas}`, object };
       }
       if (action === 'restart') {
@@ -950,6 +1194,7 @@ function createK8sRouter(deps) {
         const stamp = nowIso();
         const object = await client.request(buildPath(info, ns, name, ''), { method: 'PATCH', contentType: 'application/strategic-merge-patch+json', body: { spec: { template: { metadata: { annotations: { 'kubectl.kubernetes.io/restartedAt': stamp } } } } }, timeout: 25000 });
         log('k8s', `滚动重启 ${target}`, 'k8s');
+        if (audit) audit.record({ ...auditCtx, action: 'restart-workload', target, targetKind: info.kind, namespace: ns, clusterId: cluster.id, result: 'success', message: '滚动重启' });
         return { ok: true, action, message: `已触发 ${target} 滚动重启（restartedAt=${stamp}）`, object };
       }
       if (action === 'suspend') {
@@ -1042,6 +1287,7 @@ function createK8sRouter(deps) {
         chosen.image = image;
         const object = await client.request(buildPath(info, info.namespaced ? ns : '', name, ''), { method: 'PUT', body: obj, timeout: 25000 });
         log('k8s', `变更 ${target} 容器 ${chosen.name} 镜像：${previous} → ${image}`, 'k8s');
+        if (audit) audit.record({ ...auditCtx, action: 'update-image', target, targetKind: info.kind, namespace: ns, clusterId: cluster.id, result: 'success', message: `镜像 ${previous} → ${image}`, changes: [{ field: `container:${chosen.name}.image`, from: previous || '', to: image }] });
         return { ok: true, action, message: `已设置 ${chosen.name} 镜像为 ${image}（原 ${previous}）`, object };
       }
       if (action === 'create') {
@@ -1093,6 +1339,92 @@ function createK8sRouter(deps) {
     const container = assertSegment(query.get('container'), '容器名');
     const result = await probeShells(client, namespace, pod, container);
     return { namespace, pod, container, shells: result.shells, probed: result.probed, fallback: DEFAULT_SHELLS.slice(), tty: true };
+  });
+
+  /* ---------- 注入调试容器（ephemeral containers，K8s 1.23+） ---------- */
+  on('POST', /^\/clusters\/([\w-]+)\/pods\/ephemeral$/, async (req, res, url, m, { readBody, fail }) => {
+    let client; try { client = clientOf(find(m[1])); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const o = await readBody(req);
+    try { execGuard(env); } catch (e) { return fail(res, e.status, e.message); }
+    const namespace = assertSegment(o.namespace || 'default', '命名空间');
+    const pod = assertSegment(o.pod, 'Pod 名称');
+    const image = trim(o.image, 200);
+    if (!image) return fail(res, 400, '请填写调试镜像');
+    const containerName = trim(o.name, 60) || 'debugger';
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName)) return fail(res, 400, '调试容器名称不合法');
+    const command = Array.isArray(o.command) && o.command.length
+      ? o.command.map((c) => String(c).slice(0, 200))
+      : ['/bin/sh'];
+    const target = Array.isArray(o.target) && o.target.length ? o.target : [];
+    // 校验集群版本（ephemeral containers 需要 1.23+）
+    // 注意：K8sClient.request 返回的是响应体本身（可能带 status/headers），兼容两种形态
+    let version = '';
+    try {
+      const v = await client.request('/version', { timeout: 8000 });
+      const raw = (v && (v.gitVersion || (v.body && v.body.gitVersion) || (typeof v === 'string' ? v : ''))) || '';
+      version = String(raw).replace(/^v/, '').split('-')[0];
+    } catch { /* 取不到版本时不阻断 */ }
+    // 版本比较：主.次 >= 1.23（1.20 与 1.23 的 major 都是 1，需比较次版本号）
+    const verMatch = /^(\d+)\.(\d+)/.exec(version);
+    if (verMatch) {
+      const major = Number(verMatch[1]);
+      const minor = Number(verMatch[2]);
+      const tooOld = major < 1 || (major === 1 && minor < 23);
+      if (tooOld) return fail(res, 400, `集群版本 ${version} 过低，不支持临时容器（需 1.23+）`);
+    }
+    // 已存在同名调试容器则提示
+    const podRaw = await client.request(`/api/v1/namespaces/${namespace}/pods/${pod}`, { timeout: 12000 }).catch(() => null);
+    if (!podRaw) return fail(res, 404, '容器组不存在或无权访问');
+    const podObj = (podRaw.body && podRaw.body.kind) ? podRaw.body : podRaw;
+    const existing = (podObj.spec?.ephemeralContainers || []).find((c) => c.name === containerName);
+    if (existing) return fail(res, 409, `容器组中已有同名调试容器「${containerName}」`);
+    const ephemeral = {
+      name: containerName,
+      image,
+      ...(target.length ? { targetContainerName: target[0] } : {}),
+      ...(o.stdin !== false ? { stdin: true, stdinOnce: false } : {}),
+      ...(o.tty ? { tty: true } : {}),
+      ...(command.length ? { command } : {})
+    };
+    // 通过 ephemeralcontainers 子资源 PATCH 注入
+    const patch = { spec: { ephemeralContainers: [ephemeral] } };
+    try {
+      const result = await client.request(`/api/v1/namespaces/${namespace}/pods/${pod}/ephemeralcontainers`, {
+        method: 'PATCH', body: patch, contentType: 'application/strategic-merge-patch+json', timeout: 20000
+      });
+      log('k8s', `注入调试容器 ${namespace}/${pod} → ${containerName}（镜像 ${image}）`);
+      return { ok: true, container: ephemeral, object: result };
+    } catch (e) {
+      const msg = String(e.message || '');
+      if (/ephemeral container|Forbidden|not found|invalid/i.test(msg)) {
+        return fail(res, e.status || 400, `注入调试容器失败：${msg}。请确认集群版本 ≥ 1.23 且当前账号具备 pods/ephemeralcontainers 权限。`);
+      }
+      return fail(res, e.status || 400, `注入调试容器失败：${msg}`);
+    }
+  });
+
+  /** 列出 Pod 的调试容器（ephemeral containers） */
+  on('GET', /^\/clusters\/([\w-]+)\/pods\/ephemeral$/, async (req, res, url, m, { query, fail }) => {
+    let client; try { client = clientOf(find(m[1])); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const namespace = assertSegment(query.get('namespace') || 'default', '命名空间');
+    const pod = assertSegment(query.get('pod'), 'Pod 名称');
+    try {
+      const raw = await client.request(`/api/v1/namespaces/${namespace}/pods/${pod}`, { timeout: 12000 });
+      const obj = (raw && raw.body && raw.body.kind) ? raw.body : (raw || {});
+      const list = (obj.spec && obj.spec.ephemeralContainers) || [];
+      const statuses = (obj.status && obj.status.ephemeralContainerStatuses) || [];
+      return {
+        containers: list.map((c) => {
+          const st = statuses.find((s) => s.name === c.name) || {};
+          return {
+            name: c.name, image: c.image, target: c.targetContainerName || '',
+            command: c.command || [], state: st.state?.running ? 'Running' : st.state?.waiting?.reason || st.state?.terminated?.reason || 'Unknown',
+            stateMessage: trim(st.state?.waiting?.message || st.state?.terminated?.message || '', 200),
+            ready: !!st.ready, startedAt: st.state?.running?.startedAt || ''
+          };
+        })
+      };
+    } catch (e) { return fail(res, e.status || 502, `读取调试容器失败：${e.message}`); }
   });
 
   on('POST', /^\/clusters\/([\w-]+)\/exec-ticket$/, async (req, res, url, m, { readBody, fail }) => {
@@ -1566,7 +1898,9 @@ function createK8sRouter(deps) {
     return false;
   };
   handle.count = () => clusters.length;
+  handle.list = () => clusters.map((c) => ({ ...c }));
   handle.mutationsAllowed = mutationsAllowed;
+  handle.cache = cache;
   handle.credentialFile = CLUSTER_FILE;
   handle.upgrade = handleExecUpgrade;
   handle.closeAllExec = () => { for (const s of execSessions.slice()) { try { s.teardown(); } catch { /* 忽略 */ } } };

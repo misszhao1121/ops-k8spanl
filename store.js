@@ -29,7 +29,7 @@ const camel = (c) => REVERSE[c] || c;
 
 // 逻辑列定义：type 为跨引擎语义类型，落地时按驱动映射
 const TABLES = {
-  servers: { cols: ['id:pk', 'name', 'ip', 'group_name', 'type', 'os', 'status', 'demo:bool', 'cpu:num', 'memory:num', 'disk:num', 'last_seen', 'template_id', 'tags:json', 'created_at', 'hostname'], pk: 'id', order: 'created_at DESC' },
+  servers: { cols: ['id:pk', 'name', 'ip', 'group_name', 'type', 'os', 'status', 'demo:bool', 'cpu:num', 'memory:num', 'disk:num', 'last_seen', 'template_id', 'tags:json', 'created_at', 'hostname', 'collect:json'], pk: 'id', order: 'created_at DESC' },
   alerts: { cols: ['id:pk', 'server_id', 'title', 'message', 'level', 'status', 'source', 'source_key', 'created_at', 'updated_at', 'resolved_at'], pk: 'id', order: 'created_at DESC' },
   monitors: { cols: ['id:pk', 'name', 'url', 'check_interval:num', 'expected_status:num', 'enabled:bool', 'status', 'last_checked', 'latency:num', 'demo:bool', 'server_id', 'http_status:num', 'message'], pk: 'id', order: 'id' },
   templates: { cols: ['id:pk', 'name', 'description', 'cpu:num', 'memory:num', 'disk:num', 'created_at'], pk: 'id', order: 'id' },
@@ -146,6 +146,7 @@ class Store {
     try { await this._exec('CREATE INDEX IF NOT EXISTS idx_metrics_scope ON metrics (scope)'); } catch { /* 忽略 */ }
     // 轻量迁移：为老库补齐后加的列（CREATE TABLE IF NOT EXISTS 不会改已有表）
     await this._addColumn('settings', 'auto_refresh_enabled', Store.typeFor('bool', this.name), '1');
+    await this._addColumn('servers', 'collect', Store.typeFor('json', this.name));
   }
 
   /** 若列不存在则添加（SQLite/PG/MySQL 语法差异用 try 兜底）。 */

@@ -118,10 +118,20 @@ async function loadResources(kind) {
   const params = new URLSearchParams({ kind: k, limit: k === 'pods' ? '3000' : '1500' });
   if (S.namespace) params.set('namespace', S.namespace);
   if (S.label) params.set('label', S.label);
-  const data = await kapi(`/clusters/${id}/resources?${params}`);
-  S.rows = data.rows || []; S.listMeta = data;
-  K8S.cache[key] = { at: Date.now(), rows: S.rows, meta: data };
-  return S.rows;
+  try {
+    const data = await kapi(`/clusters/${id}/resources?${params}`);
+    // 读取成功 → 清除该集群的连接错误标记
+    const c = S.clusters.find((x) => x.id === id);
+    if (c && c.lastError) { c.lastError = ''; c.lastVersion = c.lastVersion || ''; }
+    S.rows = data.rows || []; S.listMeta = data;
+    K8S.cache[key] = { at: Date.now(), rows: S.rows, meta: data };
+    return S.rows;
+  } catch (e) {
+    // 读取失败 → 在集群条上标注原因（集群不可达时不再显示「空列表」而是明确错误）
+    const c = S.clusters.find((x) => x.id === id);
+    if (c) c.lastError = e.message;
+    throw e;
+  }
 }
 
 /* ------------------------------ 危险操作确认 ------------------------------ */
@@ -1476,16 +1486,30 @@ async function k8sWorkloadsPage() {
       ${['Deployment', 'StatefulSet', 'DaemonSet'].includes(w.kind) ? `<button class="button small" data-action="k8s-restart" data-kind="${h(meta.resource)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">重启</button>` : ''}
       ${w.kind === 'Deployment' ? `<button class="button small" data-action="k8s-revisions" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">回滚</button>` : ''}
       ${w.kind === 'CronJob' ? `<button class="button small" data-action="k8s-suspend" data-name="${h(w.name)}" data-ns="${h(w.namespace)}" data-suspend="${w.suspend ? 0 : 1}">${w.suspend ? '恢复' : '暂停'}</button>` : ''}
+      ${['Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'].includes(w.kind) ? `<button class="button small" data-action="k8s-clone" data-kind="${h(meta.resource)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">克隆</button>` : ''}
       ${opButtons(meta, w, '', { compact: true })}</div>` }
   };
   const visible = loadWlCols();
   const cols = WL_COLS.filter((c) => visible.includes(c.key)).map((c) => allCols[c.key]);
   const hiddenCount = WL_COLS.length - cols.length;
+  // 批量操作：勾选列 + 选中计数
+  const batchSel = (window.BATCH && window.BATCH.state) ? window.BATCH.state.selected : new Map();
+  const selCount = batchSel.size;
+  const kindOf = meta.resource || S.kind || 'deployments';
+  const selectCol = {
+    title: '<input type="checkbox" data-action="k8s-batch-all" title="全选本页"/>',
+    render: (w) => {
+      const k = `${kindOf}|${w.namespace || ''}|${w.name}`;
+      const on = batchSel.has(k);
+      return `<input type="checkbox" data-action="k8s-batch-pick" data-kind="${kindOf}" data-ns="${h(w.namespace || '')}" data-name="${h(w.name)}" ${on ? 'checked' : ''}/>`;
+    }
+  };
+  const colsWithSel = [selectCol, ...cols];
   return `${clusterBar()}
     <div class="toolbar"><div class="toolbar-left">${nsSelect(KIND_TABS.workloads)}<input class="input search" placeholder="标签选择器，如 app=web,env=prod" data-kfilter="label" value="${h(S.label)}"/></div>
-      <div class="toolbar-right"><button class="button" data-action="k8s-single-replica" title="默认只显示副本数为 1 的负载">${I('sliders')} ${singleOnly ? '仅副本=1' : '显示全部'}${hiddenByReplica ? `（已隐藏 ${hiddenByReplica}）` : ''}</button><button class="button" data-action="k8s-cols">${I('settings')} 显示列${hiddenCount ? `（${cols.length}/${WL_COLS.length}）` : ''}</button><span class="k8s-meta">共 ${rows.length} 项${meta.remaining ? `（集群还有 ${meta.remaining} 项未取回）` : ''}${abnormal.length ? ` · <span class="red">${abnormal.length} 项异常</span>` : ''}</span></div></div>
+      <div class="toolbar-right">${selCount ? `<span class="k8s-meta">已选 ${selCount} 项</span><button class="button" data-action="k8s-batch-label">批量标签</button><button class="button" data-action="k8s-batch-annotate">批量注解</button><button class="button" data-action="k8s-batch-clear">清空选择</button>` : ''}<button class="button" data-action="k8s-single-replica" title="默认只显示副本数为 1 的负载">${I('sliders')} ${singleOnly ? '仅副本=1' : '显示全部'}${hiddenByReplica ? `（已隐藏 ${hiddenByReplica}）` : ''}</button><button class="button" data-action="k8s-cols">${I('settings')} 显示列${hiddenCount ? `（${cols.length}/${WL_COLS.length}）` : ''}</button><span class="k8s-meta">共 ${rows.length} 项${meta.remaining ? `（集群还有 ${meta.remaining} 项未取回）` : ''}${abnormal.length ? ` · <span class="red">${abnormal.length} 项异常</span>` : ''}</span></div></div>
     ${abnormal.length ? `<div class="mode-bar">${I('alert')} 未达期望副本或已暂停：${h(abnormal.map((a) => `${a.namespace}/${a.name}`).slice(0, 10).join('、'))}${abnormal.length > 10 ? ' …' : ''}</div>` : ''}
-    ${tableHTML(cols, rows, `没有 ${meta.kind || S.kind} 资源${S.namespace ? `（命名空间 ${S.namespace}）` : ''}`, 'wl-table wl-cols-' + cols.length)}`;
+    ${tableHTML(colsWithSel, rows, `没有 ${meta.kind || S.kind} 资源${S.namespace ? `（命名空间 ${S.namespace}）` : ''}`, 'wl-table wl-cols-' + (cols.length + 1))}`;
 }
 
 async function k8sPodsPage() {
@@ -1507,6 +1531,7 @@ async function k8sPodsPage() {
     { title: '容器', render: (p) => (p.containers || []).map((c) => `<div class="k8s-sub ${c.ready ? 'green' : 'red'}">${h(c.name)}: ${h(c.state)}${c.restarts ? ` ×${c.restarts}` : ''}</div>`).join('') },
     { title: '运行时长', render: (p) => ago(p.age) },
     { title: '操作', render: (p) => `<div class="inline-actions">
+      <button class="button small primary" data-action="pod-detail" data-name="${h(p.name)}" data-ns="${h(p.namespace)}">${I('info')} 详情</button>
       <button class="button small" data-action="k8s-logs" data-name="${h(p.name)}" data-ns="${h(p.namespace)}" data-containers="${h((p.containers || []).map((c) => c.name).join(','))}">${I('list')} 日志</button>
       ${terminalButton(p)}${filesButton(p)}${opButtons(meta, p)}</div>` }
   ];

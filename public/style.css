@@ -176,3 +176,9 @@
 .multi-table .input,.multi-table .select{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:11.5px;min-height:30px;padding:5px 8px}
 .multi-table .select{padding-right:22px}
 @media(max-width:760px){.multi-table .multi-head,.multi-table .multi-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 34px}}
+/* 容器组详情（Kuboard 风格） */
+.pod-detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:14px}
+.pod-metric{border:1px solid #e3ebf6;border-radius:10px;padding:10px 12px;background:#fbfdff}
+.pod-metric-label{font-size:11px;color:#7d92ae;margin-bottom:4px}
+.pod-metric-value{font-size:13px;font-weight:800;color:#143459}
+.pod-metric-sub{font-size:11px;color:#8799b3;margin-top:3px}
