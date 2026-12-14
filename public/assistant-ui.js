@@ -11,7 +11,7 @@
  * 注意：activeAlerts / openCount / onlineServers / statusOf / recommendations / iconBox 由 app.js 提供，
  *       本文件不再重复声明，避免与 app.js 顶层的 const 冲突。
  */
-const ASSISTANT = { state: { sending: false } };
+const ASSISTANT = { state: { sending: false, notice: '', noticeKind: '' } };
 window.ASSISTANT = ASSISTANT;
 
 /* 本地规则问答（与 server.js 的 assistantReply 同一套规则） */
@@ -42,12 +42,20 @@ async function assistantPage() {
   const active = providers.find((p) => p.is_active);
   const hasLLM = active && active.kind !== 'builtin';
 
+  // 已接入大模型时，替换过时的本地规则欢迎语
+  if (hasLLM && ui.chat.length === 1 && ui.chat[0].role === 'bot' && ui.chat[0].text.startsWith('你好！我是观星本地运维助手')) {
+    ui.chat[0] = { role: 'bot', text: `你好！我是观星运维助手，已接入大模型「${active.name}」（${active.model}）。你可以直接提问，我会结合平台数据回答。` };
+  }
+
+  // 回退/错误警告持久化：渲染时从 state 恢复，避免被 render() 清空
+  const noticeHtml = ASSISTANT.state.notice ? `<div class="page-notice mt12" id="chat-notice" style="${ASSISTANT.state.noticeKind === 'error' ? 'color:#c0392b' : 'color:#a86b00'}">${h(ASSISTANT.state.notice)}</div>` : '<div class="page-notice mt12" id="chat-notice"></div>';
+
   return `<div class="ai-hero"><h2>✦ 观星智能运维助手</h2><p>汇总主机、服务、告警和巡检数据，${hasLLM ? `已接入大模型 <b>${h(active.name)}</b>（${active.model}）` : '使用本地规则引擎'}，为常见运维问题提供建议。</p><button class="button" data-action="run-inspection">${I('scan')} 执行全面巡检</button></div>
     <div class="section-grid"><div class="panel"><div class="panel-head"><div><div class="panel-title">智能建议</div><div class="panel-desc">根据当前监控快照自动生成</div></div></div>${recommendations().map((r) => `<div class="risk-card">${iconBox(r.icon)}<div><h4>${r.title}</h4><p>${r.description}</p></div></div>`).join('')}</div>
     <div class="panel"><div class="panel-head"><div><div class="panel-title">运维问答</div><div class="panel-desc">${hasLLM ? `由 ${h(active.name)} 生成 · <a href="#/llm-providers" class="link">管理接口</a>` : '本地规则驱动'}</div></div></div>
       <div id="chat-messages" class="chat-messages">${ui.chat.map((m) => `<div class="chat-bubble ${m.role}">${h(m.text)}</div>`).join('')}</div>
       <form id="chat-form" class="chat-send"><input class="input" id="chat-input" placeholder="输入问题，例如：哪些服务器离线？" maxlength="1800" required/><button class="button primary" type="submit" id="chat-send">${I('arrow')} 发送</button></form>
-      <div class="page-notice mt12" id="chat-notice"></div>
+      ${noticeHtml}
     </div></div>`;
 }
 
@@ -58,10 +66,9 @@ async function sendChat(question) {
   ASSISTANT.state.sending = true;
   const sendBtn = document.getElementById('chat-send');
   const input = document.getElementById('chat-input');
-  const notice = document.getElementById('chat-notice');
   if (sendBtn) sendBtn.disabled = true;
   if (input) input.disabled = true;
-  if (notice) notice.textContent = '';
+  ASSISTANT.state.notice = '';
 
   ui.chat.push({ role: 'user', text: q });
   const placeholder = { role: 'bot', text: '正在思考…' };
@@ -74,14 +81,21 @@ async function sendChat(question) {
     const i = ui.chat.indexOf(placeholder);
     if (i >= 0) ui.chat.splice(i, 1);
     ui.chat.push({ role: 'bot', text: r.answer });
-    if (r.finish_reason === 'fallback') notice.textContent = `大模型（${r.provider}）调用异常：${r.error}，已回退本地规则问答。`;
-    else if (r.error) notice.textContent = `注意：${r.error}`;
-    else if (notice) notice.textContent = '';
+    if (r.finish_reason === 'fallback') {
+      ASSISTANT.state.notice = `⚠ 大模型（${r.provider}）调用异常：${r.error}，本条回答来自本地规则回退。请到「大模型配置」点「测试连接」排查地址 / 密钥 / 模型。`;
+      ASSISTANT.state.noticeKind = 'warn';
+    } else if (r.error) {
+      ASSISTANT.state.notice = `注意：${r.error}`;
+      ASSISTANT.state.noticeKind = 'warn';
+    } else {
+      ASSISTANT.state.notice = '';
+    }
   } catch (e) {
     const i = ui.chat.indexOf(placeholder);
     if (i >= 0) ui.chat.splice(i, 1);
     ui.chat.push({ role: 'bot', text: `问答失败：${e.message}` });
-    if (notice) notice.textContent = e.message;
+    ASSISTANT.state.notice = e.message;
+    ASSISTANT.state.noticeKind = 'error';
   } finally {
     ui.chat = ui.chat.slice(-26);
     ASSISTANT.state.sending = false;

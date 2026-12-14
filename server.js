@@ -586,6 +586,27 @@ const server = http.createServer(async(req,res)=>{
       log('llm',`删除大模型接口 ${name}`);
       persist();return send(res,200,{ok:true});
     }
+    /* 连接测试：用一条极短消息验证地址/密钥/模型是否可用，失败返回具体原因 */
+    if(req.method==='POST'&&/^\/api\/llm\/providers\/\w+\/test$/.test(p)){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const rec=(db.llm_providers||[]).find(x=>x.id===p.split('/')[4]);
+      if(!rec)return fail(res,404,'接口不存在');
+      if(rec.kind==='builtin')return send(res,200,{ok:true,reply:'内置本地规则接口，无需连接测试。',provider:rec.name});
+      if(!rec.base_url)return send(res,200,{ok:false,error:'未配置接口地址',provider:rec.name});
+      if(!rec.model)return send(res,200,{ok:false,error:'未配置模型名称',provider:rec.name});
+      if(!rec.api_key_encrypted)return send(res,200,{ok:false,error:'未配置 API 密钥',provider:rec.name});
+      try{
+        const started=Date.now();
+        const reply=await llm.chatComplete(rec,[{role:'user',content:'连接测试，请只回复：OK'}],{});
+        log('llm',`连接测试成功 ${rec.name}（${Date.now()-started}ms）`);
+        const text=String(reply).trim();
+        // 空正文：网络/鉴权已通过，可能该模型把输出预算用于推理思考
+        return send(res,200,{ok:true,reply:text||'（模型已响应但未返回正文：连接与鉴权正常；若为推理模型属正常现象）',empty:text==='',latency:Date.now()-started,provider:rec.name});
+      }catch(e){
+        log('llm',`连接测试失败 ${rec.name}：${e.message}`);
+        return send(res,200,{ok:false,error:e.message,provider:rec.name});
+      }
+    }
     if(req.method==='POST'&&p==='/api/llm/chat'){
       const o=await body(req);
       const q=clean(o.question,4000);

@@ -183,6 +183,7 @@ class Store {
       settings: Object.assign({}, DEFAULT_SETTINGS, raw.settings[0] || {}),
       servers: raw.servers, alerts: raw.alerts, monitors: raw.monitors, templates: raw.templates,
       rules: raw.rules, inspections: raw.inspections, backups: raw.backups, logs: raw.logs,
+      llm_providers: raw.llm_providers || [],
       metrics, meta, createdAt: meta.createdAt || null
     };
   }

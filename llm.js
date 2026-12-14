@@ -61,10 +61,18 @@ function httpModuleFor(url) {
   return url.protocol === 'https:' ? https : http;
 }
 
+/** 归一化 base_url：容忍用户粘贴带 /v1、/chat/completions、尾部斜杠的地址 */
+function normalizeBaseUrl(base) {
+  let u = String(base || '').trim().replace(/\/+$/, '');
+  u = u.replace(/\/chat\/completions$/, '');
+  u = u.replace(/\/v1$/, '');
+  return u;
+}
+
 /** 发起一次 chat/completions 请求（非流式）。返回 Promise<string>（content）。 */
 function chatComplete(provider, messages, opts = {}) {
   const key = decryptKey(provider.api_key_encrypted);
-  const url = new URL(provider.base_url.replace(/\/$/, '') + '/v1/chat/completions');
+  const url = new URL(normalizeBaseUrl(provider.base_url) + '/v1/chat/completions');
   const path = provider.kind === 'azure'
     ? `/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${encodeURIComponent(opts.apiVersion || '2024-02-15')}`
     : '/v1/chat/completions';
@@ -117,7 +125,7 @@ function chatStream(provider, messages, opts = {}) {
     ? `/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${encodeURIComponent(opts.apiVersion || '2024-02-15')}&stream=true`
     : '/v1/chat/completions?stream=true';
   const payload = JSON.stringify(buildRequest(provider.kind, provider.model, messages, provider.temperature, opts.extra));
-  const url = new URL(provider.base_url.replace(/\/$/, '') + '/v1/chat/completions');
+  const url = new URL(normalizeBaseUrl(provider.base_url) + '/v1/chat/completions');
   const mod = httpModuleFor(url);
   const timeoutMs = Number(provider.timeout_sec) * 1000 || DEFAULT_TIMEOUT;
 
@@ -181,4 +189,4 @@ function sanitize(provider) {
   return p;
 }
 
-module.exports = { encryptKey, decryptKey, chatComplete, chatStream, sanitize, buildRequest, MAX_OUTPUT };
+module.exports = { encryptKey, decryptKey, chatComplete, chatStream, sanitize, buildRequest, normalizeBaseUrl, MAX_OUTPUT };

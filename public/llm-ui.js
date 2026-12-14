@@ -25,10 +25,12 @@ async function llmProvidersPage() {
       <div class="toolbar-right"><button class="button primary" data-action="llm-new">${I('plus')} 添加接口</button></div></div>
     <div class="panel table-shell" style="padding:0"><table class="data-table"><thead><tr><th>接口名称</th><th>类型</th><th>接口地址</th><th>模型</th><th>温度</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>${LLM.state.providers.map((p) => `<tr><td class="strong">${h(p.name)}</td><td>${kindLabel(p.kind)}</td><td>${h(p.base_url || '本地')}</td><td>${h(p.model)}</td><td>${p.temperature}</td><td>${p.is_active ? '<span class="badge green">默认</span>' : '<span class="badge">备用</span>'}</td><td><div class="inline-actions">
+      <button class="button small" data-action="llm-test" data-id="${h(p.id)}">${I('refresh')} 测试连接</button>
       <button class="button small" data-action="llm-edit" data-id="${h(p.id)}">${I('edit')}</button>
       ${!p.is_active ? `<button class="button small" data-action="llm-set" data-id="${h(p.id)}">${I('check')} 设为默认</button>` : ''}
       <button class="button small danger" data-action="llm-delete" data-id="${h(p.id)}">${I('trash')}</button>
-    </div></td></tr>`).join('') || '<tr><td colspan="7"><div class="empty">尚未配置任何接口，使用本地规则问答</div></td>'}</tbody></table></div>`;
+    </div></td></tr>`).join('') || '<tr><td colspan="7"><div class="empty">尚未配置任何接口，使用本地规则问答</div></td>'}</tbody></table></div>
+    <div class="page-notice" style="margin-top:12px">提示：接口地址填到域名即可（如 <code>https://api.moonshot.cn</code> 或 <code>https://api.openai.com/v1</code> 均可识别），平台自动拼接 <code>/v1/chat/completions</code>。配置后请点「测试连接」验证地址与密钥。</div>`;
 }
 
 function kindLabel(k) {
@@ -37,6 +39,19 @@ function kindLabel(k) {
 
 const llmClicks = {
   'llm-new': () => llmModal(null),
+  'llm-test': async (el) => {
+    const p = LLM.state.providers.find((x) => x.id === el.dataset.id);
+    if (!p) return;
+    toast(`正在测试「${p.name}」…`);
+    try {
+      const r = await llmApi(`/providers/${p.id}/test`, 'POST', {});
+      if (r.ok) {
+        modal(`连接测试成功 · ${h(r.provider)}`, `<div class="form-stack"><div class="settings-row"><span>结果</span><span class="green">连接成功${r.latency ? `（${r.latency}ms）` : ''}</span></div><div class="settings-row"><span>模型回复</span><span>${h(r.reply)}</span></div></div><div class="modal-footer"><button class="button primary" data-action="close-modal">好的</button></div>`, null, 460);
+      } else {
+        modal(`连接测试失败 · ${h(r.provider)}`, `<div class="form-stack"><div class="page-notice" style="color:#c0392b"><b>${h(r.error)}</b></div><div class="field-help">常见原因：接口地址填错（填到域名即可，无需带 /chat/completions）、API 密钥无效或欠费、模型名称不存在、服务器网络无法访问该地址、超时过短。</div></div><div class="modal-footer"><button class="button primary" data-action="close-modal">知道了</button></div>`, null, 520);
+      }
+    } catch (e) { toast(e.message, true); }
+  },
   'llm-edit': async (el) => {
     const p = LLM.state.providers.find((x) => x.id === el.dataset.id);
     if (!p) return;

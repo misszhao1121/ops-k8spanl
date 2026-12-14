@@ -65,3 +65,14 @@ test('sanitize 脱敏', () => {
   assert.equal(p.api_key_encrypted, undefined);
   assert.equal(p.base_url, 'https://api.example.com');
 });
+
+test('normalizeBaseUrl 容忍常见粘贴格式', () => {
+  const { normalizeBaseUrl } = require('../llm.js');
+  assert.equal(normalizeBaseUrl('https://api.moonshot.cn'), 'https://api.moonshot.cn');
+  assert.equal(normalizeBaseUrl('https://api.moonshot.cn/'), 'https://api.moonshot.cn');
+  assert.equal(normalizeBaseUrl('https://api.moonshot.cn/v1'), 'https://api.moonshot.cn');
+  assert.equal(normalizeBaseUrl('https://api.moonshot.cn/v1/'), 'https://api.moonshot.cn');
+  assert.equal(normalizeBaseUrl('https://api.moonshot.cn/v1/chat/completions'), 'https://api.moonshot.cn');
+  assert.equal(normalizeBaseUrl('https://api.openai.com'), 'https://api.openai.com');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:19999'), 'http://127.0.0.1:19999');
+});
