@@ -15,6 +15,7 @@ const { runDiagnostics } = require('./diagnostics');
 const { createHelmRouter } = require('./helm-api');
 const { createAgentHub } = require('./agent-hub');
 const { handleAgentUpgrade } = require('./agent-ws');
+const { createSSHHub } = require('./ssh-hub');
 const rbac = require('./rbac');
 
 // Tiny .env loader: no third-party dependencies, OS environment always takes priority.
@@ -63,7 +64,39 @@ function normalizeCollect(o) {
   }
   return out;
 }
+const dlMap = new Map();   // 临时下载链接：id → {path,filename,expires}
 const fmtFullLocal = (t) => { const d = new Date(t); return isNaN(d) ? String(t ?? '') : d.toLocaleString('zh-CN', { hour12: false, timeZone: process.env.TZ || 'Asia/Shanghai' }); };
+/** 解析 multipart/form-data 上传（仅用于 SSH 文件上传）。 */
+function multipart(req) {
+  return new Promise((resolve, reject) => {
+    const ct = req.headers['content-type'] || '';
+    const m = /boundary=(.+)(?:;|$)/i.exec(ct);
+    if (!m) return reject(new Error('非 multipart 请求'));
+    const boundary = '--' + m[1];
+    let buf = Buffer.alloc(0);
+    req.on('data', (c) => { buf = Buffer.concat([buf, c]); });
+    req.on('end', () => {
+      const text = buf.toString('utf8');
+      const parts = text.split(boundary).slice(1, -1);
+      const out = {};
+      for (const part of parts) {
+        const [head, body] = part.split('\r\n\r\n', 2);
+        const cd = /content-disposition:\s*form-data;\s*name="([^"]+)"(?:;\s*filename="([^"]*)")?/i.exec(head);
+        if (!cd) continue;
+        const key = cd[1];
+        if (cd[2]) {  // 文件字段
+          const bodyBuf = Buffer.from(body.slice(0, body.length - 2), 'utf8');
+          const tmp = path.join(DATA_DIR, '.ssh-uploads', crypto.randomBytes(16).toString('hex'));
+          fs.mkdirSync(path.dirname(tmp), { recursive: true });
+          fs.writeFileSync(tmp, bodyBuf);
+          out[key] = { filename: cd[2], path: tmp, size: bodyBuf.length };
+        } else { out[key] = body.slice(0, body.length - 2); }
+      }
+      resolve(out);
+    });
+    req.on('error', reject);
+  });
+}
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
 // 首次初始化模板。演示数据只在显式设置 SEED_DEMO=1 时注入（默认不含任何演示数据）。
@@ -123,6 +156,8 @@ const audit = createAuditStore(DATA_DIR);
 let lastCollectResult = null;
 // Agent 接入中心：节点管控、任务下发、探测确认
 const agentHub = createAgentHub({ DATA_DIR, env: process.env, log });
+// SSH 通道：服务器终端与文件管理
+const sshHub = createSSHHub({ DATA_DIR, db: () => db, env: process.env, log });
 const k8s = createK8sRouter({
   audit, getDb: () => db, persist, log, DATA_DIR, env: process.env });
 const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
@@ -400,6 +435,99 @@ const server = http.createServer(async(req,res)=>{
     if(req.method==='GET'&&p==='/api/agents/pending'){
       return send(res,200,{pending:agentHub.listPending()});
     }
+    /* ---------------- SSH 通道 ---------------- */
+    if(req.method==='GET'&&p==='/api/ssh/stats'){
+      return send(res,200,sshHub.stats());
+    }
+    if(req.method==='GET'&&p==='/api/ssh/info'){
+      const q=new URL(req.url,'http://x').searchParams;
+      const serverId=clean(q.get('serverId'),64);
+      if(!serverId)return fail(res,400,'缺少 serverId');
+      const s=db.servers.find(x=>x.id===serverId);
+      if(!s)return fail(res,404,'服务器不存在');
+      return send(res,200,{server:{...s,collect:s.collect}});
+    }
+    if(req.method==='POST'&&p==='/api/ssh/ticket'){
+      const o=await body(req);
+      const serverId=clean(o.serverId,64);
+      if(!serverId)return fail(res,400,'缺少 serverId');
+      if(!requirePerm(req,res,'platform:servers-write'))return;
+      const cfg=sshHub.readServerSSH(serverId);
+      if(!cfg)return fail(res,403,'该主机未配置 SSH 凭据');
+      const ticket=sshHub.issueTicket(serverId,currentUser(req)?currentUser(req).id:'admin');
+      return send(res,200,{ok:true,ticket});
+    }
+    if(req.method==='GET'&&p==='/api/ssh/files'){
+      const q=new URL(req.url,'http://x').searchParams;
+      const serverId=clean(q.get('serverId'),64);
+      const dir=clean(q.get('dir')||'/',2000);
+      if(!serverId)return fail(res,400,'缺少 serverId');
+      if(!requirePerm(req,res,'platform:servers-read'))return;
+      const r=await sshHub.listFiles(serverId,dir);
+      if(r.error)return fail(res,400,r.error);
+      return send(res,200,{files:r.files});
+    }
+    if(req.method==='POST'&&p==='/api/ssh/download'){
+      const o=await body(req);
+      const serverId=clean(o.serverId,64);
+      const dir=clean(o.dir,2000);
+      if(!serverId||!dir)return fail(res,400,'缺少参数');
+      if(!requirePerm(req,res,'platform:servers-read'))return;
+      try{
+        const dl=await sshHub.downloadFile(serverId,dir);
+        // 返回临时下载链接（5 分钟有效），避免把二进制塞进 JSON
+        const dlId=makeId('dl');
+        dlMap.set(dlId,{path:dl.path,expires:Date.now()+5*60*1000});
+        return send(res,200,{ok:true,blobUrl:'/api/ssh/dl/'+dlId,filename:path.basename(dir),size:dl.size});
+      }catch(e){return fail(res,502,e.message);}
+    }
+    if(req.method==='GET'&&/^\/api\/ssh\/dl\/(\w+)$/.test(p)){
+      const id=p.match(/^\/api\/ssh\/dl\/(\w+)$/)[1];
+      const rec=dlMap.get(id);
+      if(!rec||Date.now()>rec.expires){dlMap.delete(id);return fail(res,404,'下载链接已过期');}
+      if(!fs.existsSync(rec.path)){dlMap.delete(id);return fail(res,404,'文件不存在');}
+      try{
+        const st=fs.statSync(rec.path);
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename="${encodeURIComponent(rec.filename||'file')}"`,'Cache-Control':'no-store','Content-Length':st.size});
+        const rs=fs.createReadStream(rec.path);
+        rs.pipe(res);
+        rs.on('end',()=>{try{fs.unlinkSync(rec.path);}catch{}});
+      }catch(e){dlMap.delete(id);return fail(res,500,e.message);}
+      dlMap.delete(id);
+      return;
+    }
+    if(req.method==='POST'&&p==='/api/ssh/upload'){
+      const form=await multipart(req);
+      const serverId=clean(form.serverId,64);
+      const dir=clean(form.dir,2000);
+      if(!serverId||!dir||!form.file||!form.file.filename)return fail(res,400,'缺少参数');
+      if(!requirePerm(req,res,'platform:servers-write'))return;
+      try{
+        await sshHub.uploadFile(serverId,form.file.filename,dir);
+        try{fs.unlinkSync(form.file.filename);}catch{/* 忽略 */}
+        return send(res,200,{ok:true});
+      }catch(e){try{fs.unlinkSync(form.file.filename);}catch{}return fail(res,502,e.message);}
+    }
+    if(req.method==='POST'&&p==='/api/ssh/mkdir'){
+      const o=await body(req);
+      const serverId=clean(o.serverId,64);
+      const dir=clean(o.dir,2000);
+      if(!serverId||!dir)return fail(res,400,'缺少参数');
+      if(!requirePerm(req,res,'platform:servers-write'))return;
+      const cfg=sshHub.readServerSSH(serverId);
+      if(!cfg)return fail(res,403,'该主机未配置 SSH 凭据');
+      const {args,keyFile,user,host}=sshHub.buildSSHArgs(cfg);
+      return new Promise((resolve,reject)=>{
+        const child=spawn('ssh',[...args,user+'@'+host,'mkdir','-p',dir],{timeout:15000});
+        let err='';child.stderr.on('data',(d)=>err+=d.toString('utf8'));
+        child.on('close',(code)=>{
+          if(keyFile&&keyFile.startsWith(DATA_DIR))try{fs.unlinkSync(keyFile);}catch{}
+          if(code!==0)resolve(fail(res,400,err.trim()||`mkdir 失败`));
+          else resolve(send(res,200,{ok:true}));
+        });
+        child.on('error',(e)=>{if(keyFile&&keyFile.startsWith(DATA_DIR))try{fs.unlinkSync(keyFile);}catch{}resolve(fail(res,502,e.message));});
+      });
+    }
     /* ---------------- 健康诊断 ---------------- */
     if(req.method==='GET'&&p==='/api/diagnostics'){
       if(!requirePerm(req,res,'platform:audit-read'))return;
@@ -608,13 +736,15 @@ const server = http.createServer(async(req,res)=>{
 // 进入容器终端：WebSocket 升级走独立通道。浏览器无法为 WebSocket 附加 Authorization，
 // 因此先用 /api/k8s/clusters/:id/exec-ticket 换取一次性票据，再连接 /api/k8s/exec?t=<ticket>。
 server.on('upgrade',(req,socket,head)=>{
-  // Agent 通道优先（/api/agent/ws），其余交给 K8S exec 通道
-  handleAgentUpgrade({hub:agentHub,env:process.env,log},req,socket)
-    .then((handled)=>{
-      if(handled)return;
-      return k8s.upgrade(req,socket,{authorized}).then((h2)=>{if(!h2){try{socket.destroy();}catch{}}});
-    })
-    .catch((e)=>{console.error('[WS Upgrade]',e.message);try{socket.destroy();}catch{}});
+  // 三个通道依次尝试；每个通道自己 catch 错误，不影响下一个
+  try {
+    const handled = handleAgentUpgrade({hub:agentHub,env:process.env,log},req,socket);
+    if(!handled){
+      try { if(sshHub.handleUpgrade(req,socket)){return;} } catch(e){ console.error('[WS Upgrade ssh]',e.message); }
+      try { if(k8s.upgrade(req,socket,{authorized})){return;} } catch(e){ console.error('[WS Upgrade k8s]',e.message); }
+    }
+  } catch(e){ console.error('[WS Upgrade]',e.message); }
+  try{socket.destroy();}catch{}
 });
 // 初始化存储后再监听：避免启动早期数据未就绪时处理请求。
 if (DEMO) {

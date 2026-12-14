@@ -24,7 +24,17 @@ const statusTag=s=>`<span class="status ${h(s)}">${h(translateStatus[s]||s)}</sp
 const levelBadge=level=>`<span class="badge ${level==='critical'?'critical':'warning'}">${level==='critical'?'严重':'警告'}</span>`;
 const kpi=(label,value,foot,ico,action,orange=false)=>`<div class="stat-card" data-action="go" data-page="${action}"><div class="stat-icon ${orange?'orange':''}">${I(ico)}</div><div class="stat-info"><div class="stat-label">${label}</div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></div><div class="stat-chevron">${I('chevron')}</div></div>`;
 function toast(text,isError=false){const el=document.createElement('div');el.className='toast'+(isError?' error':'');el.textContent=text;toastRoot.replaceChildren(el);setTimeout(()=>el.remove(),3300);}
-async function api(path,method='GET',data){const opt={method,headers:{}};if(data!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data);}let resp;try{resp=await fetch('/api'+path,opt);}catch{throw new Error('网络连接失败，请检查服务是否运行');}let payload;try{payload=await resp.json();}catch{throw new Error('服务器返回了非 JSON 响应');}if(!resp.ok)throw new Error(payload.error||'请求失败');return payload;}
+async function api(path, method = 'GET', data) {
+  const opt = { method, headers: {} };
+  if (data !== undefined) {
+    if (data instanceof FormData) { opt.body = data; }   // FormData 由浏览器自动设置 multipart 头
+    else { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(data); }
+  }
+  let resp; try { resp = await fetch('/api' + path, opt); } catch { throw new Error('网络连接失败，请检查服务是否运行'); }
+  let payload; try { payload = await resp.json(); } catch { throw new Error('服务器返回了非 JSON 响应'); }
+  if (!resp.ok) throw new Error(payload.error || '请求失败');
+  return payload;
+}
 async function fetchState(){const [s,d]=await Promise.all([api('/state'),api('/dashboard')]);store=s;dashboard=d;return s;}
 const SUBTITLES={overview:'项目资源、服务、备份和告警的统一健康视图',servers:'管理主机资产与 Agent 上报状态',monitors:'HTTP(S) 服务探测与可用性管理',templates:'复用资源监控阈值模板',topology:'按资源和服务关联查看运维拓扑',assistant:'通过本地规则分析运维数据',inspection:'快速发现异常节点与资源风险',logs:'平台操作与监控事件追踪',backup:'为平台配置与历史数据创建快照',alerts:'告警确认、恢复及事件处置',rules:'创建资源指标阈值告警',reports:'汇总平台运行指标与资产统计',health:'检查平台自身运行状态',settings:'平台名称、刷新频率与运行配置'};
 function shell(){const page= NAV.flatMap(x=>x.items).find(x=>x[0]===currentPage), title=page?.[1]||'总览';const subtitles=SUBTITLES;

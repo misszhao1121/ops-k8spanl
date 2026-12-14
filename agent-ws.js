@@ -28,7 +28,7 @@ function handleAgentUpgrade(ctx, req, socket) {
   if (!conn) return Promise.resolve(true);
 
   hub.register(agentId, conn, { hostname: agentId });
-  conn.send(JSON.stringify({ type: 'welcome', agentId, heartbeatInterval: 30000 }));
+  safeSend(conn, JSON.stringify({ type: 'welcome', agentId, heartbeatInterval: 30000 }));
 
   // WsConn 以 'data' 事件派发（payload, opcode）
   conn.on('data', (payload, opcode) => {
@@ -42,13 +42,17 @@ function handleAgentUpgrade(ctx, req, socket) {
 
   // 定期 ping，及时发现半开连接
   const pingTimer = setInterval(() => {
-    try { conn.send(JSON.stringify({ type: 'ping', at: Date.now() })); }
-    catch { clearInterval(pingTimer); hub.unregister(agentId); }
+    safeSend(conn, JSON.stringify({ type: 'ping', at: Date.now() }));
   }, 30000);
   if (pingTimer.unref) pingTimer.unref();
   conn.on('close', () => clearInterval(pingTimer));
 
   return Promise.resolve(true);
+}
+
+/** 安全发送：socket 可能已关闭，不要抛异常。 */
+function safeSend(conn, text) {
+  try { conn.send(text); } catch { /* 忽略 */ }
 }
 
 module.exports = { handleAgentUpgrade };

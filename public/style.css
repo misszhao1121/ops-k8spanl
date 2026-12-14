@@ -70,6 +70,16 @@
 .k8s-term-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .k8s-term-status{font-size:11px;font-weight:750;color:#7589a6;padding:3px 9px;border-radius:6px;background:#eef3fb}
 .k8s-term-status.ok{background:#e3f8ef;color:#0b8f63}.k8s-term-status.bad{background:#ffe9ec;color:#d3344a}
+/* SSH 终端：文件树 */
+.file-tree{font-size:12px;overflow-y:auto;max-height:70vh;padding:0 8px}
+.file-item{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.file-item:hover{background:#f3f6ff}
+.file-icon{width:16px;height:16px;color:#6b81a4;flex:none}
+.file-name{flex:1;overflow:hidden;text-overflow:ellipsis}
+.file-meta{color:#8a9db2;font-size:10px;white-space:nowrap}
+.file-tree .inline-actions{opacity:0;transition:opacity .1s}
+.file-item:hover .inline-actions{opacity:1}
+.grid-2{display:grid;gap:14px}
 .k8s-term-host{position:relative;height:60vh;min-height:320px;background:#0b1c31;border:1px solid #16324f;border-radius:10px;overflow:hidden;outline:none;cursor:text}
 .k8s-term-host:focus{box-shadow:0 0 0 2px #2f6fdb55}
 .term{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:13px;line-height:1.42;color:#d7e8fb}
