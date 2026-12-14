@@ -27,7 +27,8 @@ const document = {
 };
 const sandbox = {
   document,
-  window: { K8S: null, scrollTo: noop, devicePixelRatio: 1 },
+  window: { K8S: null, scrollTo: noop, devicePixelRatio: 1, addEventListener: noop },
+  addEventListener: noop,
   navigator: { clipboard: { writeText: () => Promise.resolve() } },
   localStorage: { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, v) { this.store[k] = String(v); } },
   location: { reload: noop },
