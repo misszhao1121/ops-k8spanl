@@ -386,9 +386,15 @@ class TermScreen {
     for (let r = 0; r < this.rows; r++) out.push(`<div class="t-row">${this.lineHTML(r, cur.y, this.cursorVisible) || '&nbsp;'}</div>`);
     return { html: out.join(''), backShown: shownBack.length, backTotal: back.length };
   }
-  /** 纯文本导出（复制用）。 */
+  /** 纯文本导出（复制 / 下载用）：包含回滚缓冲与主屏，即「从打开到当前」的全部内容。 */
   text() {
     const out = [];
+    const lineOf = (row) => {
+      let s = '';
+      for (let x = 0; x < this.cols; x++) s += row[x] ? row[x].ch : ' ';
+      return s.replace(/\s+$/, '');
+    };
+    for (const row of this.scrollback) out.push(lineOf(row));
     for (let r = 0; r < this.rows; r++) {
       let line = '';
       for (let x = 0; x < this.cols; x++) line += this.grid[r][x] ? this.grid[r][x].ch : ' ';
@@ -422,23 +428,39 @@ if (typeof document !== 'undefined') {
       let lastKey = null;
       let stickToBottom = true;   // 用户向上翻阅时暂停贴底跟随
 
-      /** 渲染视口。backOffset: -1=贴底跟随；>=0 表示展示的回滚起始行。 */
+      let programmaticScroll = false;   // paint() 内部设 scrollTop 时屏蔽，避免把程序滚动当成用户翻阅
+      let scrollOffset = -1;            // -1=贴底；>=0 表示展示的回滚起始行索引（0=最旧）
+
+      /** 把 DOM 滚动位置翻译成回滚缓冲的起始偏移（0=最旧；-1=贴底）。 */
+      const scrollOffsetOf = () => {
+        const total = screen.scrollback.length;
+        if (!total) return -1;
+        const offset = Math.round((screenEl.scrollTop || 0) / lineHeight());
+        return offset >= total - 1 ? -1 : Math.max(0, Math.min(total - 1, offset));
+      };
+
+      /** 渲染视口。backOffset: -1=贴底跟随；>=0 表示展示的回滚起始行索引（0=最旧）。 */
       const paint = (backOffset = -1) => {
         if (disposed) return;
+        scrollOffset = backOffset;
         const prevBottom = screenEl.scrollHeight - screenEl.scrollTop - screenEl.clientHeight;
         const atBottom = backOffset === -1 ? (stickToBottom || prevBottom < 2) : false;
         const vp = screen.viewportHTML(atBottom ? -1 : backOffset);
         screenEl.innerHTML = vp.html;
         // 贴底时滚动到最底部；翻阅时保持当前位置
-        if (atBottom) screenEl.scrollTop = screenEl.scrollHeight;
+        if (atBottom) {
+          programmaticScroll = true;
+          screenEl.scrollTop = screenEl.scrollHeight;
+          setTimeout(() => { programmaticScroll = false; }, 0);
+        }
       };
 
-      /** 滚动到回滚缓冲的相对位置（0=最旧；负数表示从底部往回 n 行）。 */
+      /** 滚动到回滚缓冲的相对位置（正数=向下/贴底；负数=向上翻阅）。 */
       const scrollBy = (delta) => {
         if (delta > 0) { stickToBottom = true; paint(-1); return; }
         const total = screen.scrollback.length;
         if (!total) return;
-        const cur = Math.max(0, total - Math.round((screenEl.scrollTop || 0) / lineHeight()));
+        const cur = scrollOffset < 0 ? total : scrollOffset;
         const next = Math.max(0, Math.min(total, cur + delta));
         stickToBottom = next >= total;
         paint(next);
@@ -562,7 +584,9 @@ if (typeof document !== 'undefined') {
         }
       };
       const onUserScroll = () => {
-        if (screenEl.scrollTop + screenEl.clientHeight >= screenEl.scrollHeight - 2) stickToBottom = true;
+        if (programmaticScroll) return;
+        const off = scrollOffsetOf();
+        if (off < 0) stickToBottom = true;
         else stickToBottom = false;
       };
       const onBlur = () => paint();

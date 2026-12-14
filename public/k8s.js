@@ -242,7 +242,7 @@ async function showLogs(pod, namespace, container, previous, containersArg) {
     const picker = containers.length > 1 ? `<select class="select small-select" id="k8s-log-pick">${containers.map((n) => `<option value="${h(n)}" ${n === container ? 'selected' : ''}>${h(n)}</option>`).join('')}</select>` : '';
     modal(`容器日志 · ${namespace}/${pod}${container ? ' · ' + container : ''}${previous ? '（上一次实例）' : ''}`,
       `<div class="k8s-toolbar"><div class="k8s-toolbar-left"><span class="k8s-meta">${data.lines} 行 · ${(data.bytes / 1024).toFixed(1)} KB${data.truncated ? ' · 已达 tail 上限' : ''}</span>${picker}</div>
-        <div class="k8s-toolbar-right"><input class="input search" id="k8s-log-filter" placeholder="过滤关键字"/><button class="button small" data-action="k8s-copy" data-copy="${encodeURIComponent(data.text)}">复制</button><button class="button small" data-action="k8s-logs-prev" data-pod="${h(pod)}" data-ns="${h(namespace)}" data-c="${h(container || '')}" data-containers="${h(containers.join(','))}">上次实例</button><button class="button small" data-action="k8s-logs-refresh" data-pod="${h(pod)}" data-ns="${h(namespace)}" data-c="${h(container || '')}" data-containers="${h(containers.join(','))}">${I('refresh')} 刷新</button></div></div>
+        <div class="k8s-toolbar-right"><input class="input search" id="k8s-log-filter" placeholder="过滤关键字"/><button class="button small" data-action="k8s-logs-download" data-text="${encodeURIComponent(data.text)}" data-filename="${h(namespace)}-${h(pod)}">${I('download')} 下载</button><button class="button small" data-action="k8s-copy" data-copy="${encodeURIComponent(data.text)}">复制</button><button class="button small" data-action="k8s-logs-prev" data-pod="${h(pod)}" data-ns="${h(namespace)}" data-c="${h(container || '')}" data-containers="${h(containers.join(','))}">上次实例</button><button class="button small" data-action="k8s-logs-refresh" data-pod="${h(pod)}" data-ns="${h(namespace)}" data-c="${h(container || '')}" data-containers="${h(containers.join(','))}">${I('refresh')} 刷新</button></div></div>
       <pre class="k8s-logs" id="k8s-log-body">${lineHTML(data.text) || '<span class="muted">（无输出）</span>'}</pre>
       <div class="modal-footer"><button class="button" data-action="close-modal">关闭</button></div>`, null, 920);
     const pick = document.getElementById('k8s-log-pick');
@@ -252,6 +252,19 @@ async function showLogs(pod, namespace, container, previous, containersArg) {
       const q = filter.value.toLowerCase();
       const lines = data.text.split('\n').filter((l) => !q || l.toLowerCase().includes(q)).slice(0, 3000);
       document.getElementById('k8s-log-body').innerHTML = lines.map((l) => `<span class="log-line ${level(l)}">${h(l)}</span>`).join('\n') || '<span class="muted">无匹配行</span>';
+    });
+    const dl = document.getElementById('k8s-logs-download');
+    if (dl) dl.addEventListener('click', () => {
+      const text = decodeURIComponent(dl.dataset.text);
+      if (!text) return toast('日志为空', true);
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `logs-${dl.dataset.filename}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast(`已导出 ${text.split('\\n').length} 行日志`);
     });
   } catch (e) { modal('容器日志', `<div class="empty">读取失败：${h(e.message)}</div><div class="modal-footer"><button class="button" data-action="close-modal">关闭</button></div>`, null, 560); }
 }
@@ -316,7 +329,7 @@ async function openTerminal(pod, namespace, container, shell) {
   modal(`终端 · ${clusterName} · ${namespace}/${pod} · ${shell}`,
     `<div class="k8s-term-bar"><span class="k8s-meta">${I('box')} ${h(namespace)}/${h(pod)} · 容器 ${h(container)} · ${h(shell)}</span>
       <span class="k8s-term-status" id="k8s-term-status">正在适配窗口…</span>
-      <div class="inline-actions"><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
+      <div class="inline-actions"><button class="button small" id="k8s-term-download">${I('download')} 下载历史</button><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
     <div class="k8s-term-host" id="k8s-term-host" aria-label="容器终端"></div>
     <div class="page-notice mt12">提示：终端等同于在容器内执行 <code>${h(shell)}</code>，所有操作直接作用于该容器；输入 <code>exit</code> 退出。Ctrl+C 发送中断，选中文字后 Ctrl+C 为复制。窗口大小变化会自动同步给容器。</div>`, null, 1040);
 
@@ -379,6 +392,19 @@ async function openTerminal(pod, namespace, container, shell) {
   const copy = document.getElementById('k8s-term-copy');
   if (copy) copy.addEventListener('click', () => {
     navigator.clipboard.writeText(term.text()).then(() => toast('已复制终端画面')).catch(() => toast('浏览器拒绝剪贴板访问', true));
+  });
+  const download = document.getElementById('k8s-term-download');
+  if (download) download.addEventListener('click', () => {
+    const text = term.text();
+    if (!text) return toast('终端没有输出', true);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `terminal-${namespace}-${pod}-${container}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`已导出 ${text.split('\\n').length} 行终端历史`);
   });
   const clear = document.getElementById('k8s-term-clear');
   if (clear) clear.addEventListener('click', () => { term.feed('\x1b[2J\x1b[H'); });
@@ -560,7 +586,7 @@ async function openNodeTerminal(nodeName) {
   modal(`节点终端 · ${clusterName} · ${nodeName}（宿主机 chroot）`,
     `<div class="k8s-term-bar"><span class="k8s-meta">${I('server')} 节点 ${h(nodeName)} · 临时调试容器 · chroot /host</span>
       <span class="k8s-term-status" id="k8s-term-status">等待调试容器就绪…</span>
-      <div class="inline-actions"><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
+      <div class="inline-actions"><button class="button small" id="k8s-term-download">${I('download')} 下载历史</button><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
     <div class="k8s-term-host" id="k8s-term-host" aria-label="节点终端"></div>
     <div class="page-notice mt12">已进入节点宿主机文件系统（<code>/host</code> 为宿主机根目录）。操作直接作用于节点本身；退出（<code>exit</code>）后调试容器自动删除。禁止在该终端执行影响节点稳定的命令。</div>`, null, 1040);
 
