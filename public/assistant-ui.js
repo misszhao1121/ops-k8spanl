@@ -1,7 +1,5 @@
 'use strict';
 /**
-const h = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
  * assistant-ui.js — 观星 AI 运维助手（可接入第三方大模型）
  *
  * 行为：
@@ -9,6 +7,9 @@ const h = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt
  *   - 若已配置并启用第三方大模型 → 调用真实模型（非流式）
  *   - 否则回退本地规则问答
  *   - 大模型调用失败时自动回退并提示
+ *
+ * 注意：activeAlerts / openCount / onlineServers / statusOf / recommendations / iconBox 由 app.js 提供，
+ *       本文件不再重复声明，避免与 app.js 顶层的 const 冲突。
  */
 const ASSISTANT = { state: { sending: false } };
 window.ASSISTANT = ASSISTANT;
@@ -32,23 +33,6 @@ function assistantReply(question) {
     return `当前巡检记录 ${store.inspections.length} 项。建议依次处理：\n1. 离线节点和业务可用性；\n2. 磁盘阈值超过 90% 的主机；\n3. 持续 CPU / 内存高负载；\n4. 验证近期备份快照。\n你可以进入“AI 巡检中心”执行新的规则扫描。`;
   }
   return `目前已登记 ${store.servers.length} 台服务器，在线 ${onlineServers().length} 台，待处理告警 ${openCount()} 条。\n我可以根据当前平台数据回答“离线主机”“磁盘风险”“当前告警”和“巡检建议”等问题。此功能为规则问答，并非接入大模型的生成式 AI。`;
-}
-
-function activeAlerts() { return store.alerts.filter(a => a.status === 'open'); }
-function openCount() { return activeAlerts().length; }
-function onlineServers() { return store.servers.filter(s => statusOf(s) === 'online'); }
-function recommendations() {
-  const high = store.servers.filter(s => s.disk >= 90).length;
-  const down = store.servers.filter(s => statusOf(s) === 'offline').length;
-  const critical = activeAlerts().filter(a => a.level === 'critical').length;
-  return [
-    { title: '优先处理高危告警', description: `当前有 ${critical} 条高危未恢复告警。建议先确认业务影响范围，再定位故障原因。`, icon: 'alert' },
-    { title: '检查离线主机', description: `当前有 ${down} 台主机未在线。建议确认网络、Agent 心跳与机器运行状态。`, icon: 'server' },
-    { title: '优化存储容量', description: `目前有 ${high} 台主机磁盘占用达到 90% 以上。可检查日志清理、历史归档与扩容计划。`, icon: 'disk' }
-  ];
-}
-function iconBox(icon) {
-  return { alert: '🔔', server: '🖥', disk: '💾' }[icon] || '•';
 }
 
 async function assistantPage() {
@@ -130,6 +114,6 @@ function scrollChat() {
   if (box) box.scrollTop = box.scrollHeight;
 }
 
-/* 注册 */
+/* 注册（assistant-ui.js 在 app.js 之后加载，覆盖 pages.assistant） */
 Object.assign(pages, { assistant: assistantPage });
 Object.assign(SUBTITLES, { assistant: '通过本地规则或接入的大模型分析运维数据' });
