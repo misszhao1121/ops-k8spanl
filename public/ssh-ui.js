@@ -1,5 +1,7 @@
 'use strict';
 /**
+const h = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
  * ssh-ui.js — 服务器 SSH 终端与文件管理
  *
  * 页面：

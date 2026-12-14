@@ -40,7 +40,7 @@ sandbox.globalThis = sandbox;
 sandbox.window.document = document;
 vm.createContext(sandbox);
 
-const files = ['public/app.js', 'public/term.js', 'public/k8s.js'];
+const files = ['public/app.js', 'public/term.js', 'public/k8s.js', 'public/ssh-ui.js', 'public/llm-ui.js', 'public/assistant-ui.js'];
 for (const f of files) {
   try { vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f }); console.log('LOADED', f); }
   catch (e) { console.error('LOAD FAIL', f, '->', e.message); process.exit(1); }

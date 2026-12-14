@@ -167,11 +167,7 @@ function createSSHHub({ DATA_DIR, db, env, log }) {
       log('ssh', `SSH 会话建立：${sess.user}@${sess.host}:${sess.cfg.port}（serverId ${serverId}）`);
 
       // 建立 SSH 通道
-      const ch = openSSHChannel(sess.args, sess.user, sess.host, log, (code, signal) => {
-        log('ssh', `SSH 会话结束（${sess.sessionId}）code=${code} signal=${signal}`);
-        cleanupKey(sess.keyFile);
-        SESSIONS.delete(sess.sessionId);
-      });
+      const ch = openSSHChannel({ executable: 'ssh', args: sess.args, user: sess.user, host: sess.host, log });
       sess.channel = ch;
 
       // WebSocket 二进制帧：首字节 = 通道号
@@ -194,6 +190,9 @@ function createSSHHub({ DATA_DIR, db, env, log }) {
         socket.write(Buffer.from([0x19]));   // 帧 25 = 连接已建立（前端识别）
       });
       ch.ee.on('close', ({ code, signal }) => {
+        log('ssh', `SSH 会话结束（${sess.sessionId}）code=${code} signal=${signal}`);
+        cleanupKey(sess.keyFile);
+        SESSIONS.delete(sess.sessionId);
         try { socket.write(Buffer.from([0x1a])); } catch { /* 忽略 */ }   // 帧 26 = 会话结束
         try { socket.end(); } catch { /* 忽略 */ }
       });

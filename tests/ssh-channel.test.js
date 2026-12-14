@@ -8,34 +8,34 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
 const { openSSHChannel } = require('../ssh-channel.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-sc-'));
 const stub = path.join(tmp, 'stub-ssh.js');
 fs.writeFileSync(stub, `'use strict';
-// stub ssh：收到 stdin 后立即回送一行 stdout，然后等待 2s 退出
-process.stdin.resume();
+// stub ssh：先输出握手行，然后逐行回送 stdin（最多 5 行），最后退出
+process.stdout.write('SSH-2.0-stub\\r\\n');
+process.stdin.setEncoding('utf8');
+let n = 0;
 process.stdin.on('data', (d) => {
-  process.stdout.write('echo:' + d.toString('utf8').replace(/\\r\\n$/, ''));
+  if (n++ >= 5) { process.exit(0); return; }
+  process.stdout.write('echo:' + d.replace(/\\r\\n$/, '') + '\\r\\n');
 });
-setTimeout(() => { process.exit(0); }, 2000);
+process.stdin.on('end', () => { process.exit(0); });
+process.stdin.resume();
 `);
 
-function channelBytes(channel, payload) {
-  const b = Buffer.alloc(payload.length + 1);
-  b[0] = channel; b.set(payload, 1);
-  return b;
+function waitForReady(ch) {
+  return new Promise((resolve) => { ch.ee.once('ready', resolve); });
 }
-
-function makeArgs() { return ['stub-ssh.js']; }
 
 after(async () => {
   try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { /* 忽略 */ }
 });
 
 test('SSH 通道：启动 stub 进程并回送 stdout', async () => {
-  const ch = openSSHChannel(['node', stub], 'root', 'localhost', () => { /* 忽略 */ });
+  const ch = openSSHChannel({ executable: 'node', args: [stub], user: 'root', host: 'localhost', log: () => { /* 忽略 */ } });
+  await waitForReady(ch);
   const received = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('等待超时')), 6000);
     ch.ee.on('data', (d) => { clearTimeout(timer); resolve(d); });
@@ -49,8 +49,8 @@ test('SSH 通道：启动 stub 进程并回送 stdout', async () => {
 });
 
 test('SSH 通道：stdin 写入能到达 stub 进程', async () => {
-  const ch = openSSHChannel(['node', stub], 'root', 'localhost', () => { /* 忽略 */ });
-  await new Promise((r) => ch.ee.once('ready', r));
+  const ch = openSSHChannel({ executable: 'node', args: [stub], user: 'root', host: 'localhost', log: () => { /* 忽略 */ } });
+  await waitForReady(ch);
   ch.send(0, 'hello\n');
   const received = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('等待超时')), 6000);
@@ -63,8 +63,8 @@ test('SSH 通道：stdin 写入能到达 stub 进程', async () => {
 });
 
 test('SSH 通道：close 结束进程', async () => {
-  const ch = openSSHChannel(['node', stub], 'root', 'localhost', () => { /* 忽略 */ });
-  await new Promise((r) => ch.ee.once('ready', r));
+  const ch = openSSHChannel({ executable: 'node', args: [stub], user: 'root', host: 'localhost', log: () => { /* 忽略 */ } });
+  await waitForReady(ch);
   ch.close();
   const closed = await new Promise((resolve) => {
     ch.ee.on('close', () => resolve(true));

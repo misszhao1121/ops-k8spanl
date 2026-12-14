@@ -39,8 +39,13 @@ const TABLES = {
   logs: { cols: ['id:pk', 'time', 'type', 'message', 'actor'], pk: 'id', order: 'time DESC' },
   settings: { cols: ['id:pknum', 'app_name', 'auto_refresh:num', 'auto_refresh_enabled:bool', 'company', 'global_thresholds:json'], pk: 'id', singleton: true },
   metrics: { cols: ['scope', 'time', 'cpu:num', 'memory:num', 'disk:num'], noId: true, order: 'seq' },
-  app_meta: { cols: ['key:pk', 'value'], pk: 'key' }
+  app_meta: { cols: ['key:pk', 'value'], pk: 'key' },
+  llm_providers: { cols: ['id:pk', 'name', 'kind', 'api_key_encrypted', 'base_url', 'model', 'temperature:num', 'timeout_sec:num', 'is_active:bool', 'created_at'], pk: 'id', order: 'created_at DESC' }
 };
+
+const DEFAULT_LLM_PROVIDERS = [
+  { name: '观星本地规则', kind: 'builtin', api_key_encrypted: '', base_url: '', model: 'builtin', temperature: 0.7, timeout_sec: 30, is_active: true }
+];
 
 const DEFAULT_SETTINGS = { appName: '观星', autoRefresh: 30, autoRefreshEnabled: true, company: 'INTELLIGENT OPS', globalThresholds: { cpu: 80, memory: 80, disk: 90 } };
 
@@ -230,6 +235,7 @@ class Store {
     const meta = Object.assign({ version: 1 }, db.meta || {});
     if (!meta.createdAt) meta.createdAt = db.createdAt || new Date().toISOString();
     const tables = { servers: db.servers, alerts: db.alerts, monitors: db.monitors, templates: db.templates, rules: db.rules, inspections: db.inspections, backups: db.backups, logs: db.logs, settings: [Object.assign({ id: 1 }, db.settings)], metrics: this._flattenMetrics(db.metrics), app_meta: Object.entries(meta).map(([key, value]) => ({ key, value: typeof value === 'string' ? value : JSON.stringify(value) })) };
+    if (db.llm_providers) tables.llm_providers = db.llm_providers;
     if (this.name === 'sqlite') {
       this.dbh.exec('BEGIN');
       try { for (const [t, rows] of Object.entries(tables)) await this._syncTable(t, rows); this.dbh.exec('COMMIT'); }

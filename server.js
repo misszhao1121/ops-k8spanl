@@ -135,6 +135,10 @@ async function initStorage() {
   if (loaded && loaded.meta && loaded.meta.initialized) {
     db = loaded;                                   // 已有数据：直接使用
     db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings || {});
+    if (!db.llm_providers || !db.llm_providers.length) {
+      db.llm_providers = [{ id: 'builtin', name: '观星本地规则', kind: 'builtin', api_key_encrypted: '', base_url: '', model: 'builtin', temperature: 0.7, timeout_sec: 30, is_active: true, created_at: iso() }];
+      log('settings','自动补录默认大模型接口（本地规则）');
+    }
     console.log(`[DB] 已加载数据：服务器 ${db.servers.length}，告警 ${db.alerts.length}，日志 ${db.logs.length}`);
     return;
   }
@@ -142,6 +146,9 @@ async function initStorage() {
   db = DEMO ? seed() : productionTemplate();
   db.meta = { version: 1, initialized: true, createdAt: iso(), seededDemo: DEMO };
   db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings || {});
+  if (!db.llm_providers || !db.llm_providers.length) {
+    db.llm_providers = [{ id: 'builtin', name: '观星本地规则', kind: 'builtin', api_key_encrypted: '', base_url: '', model: 'builtin', temperature: 0.7, timeout_sec: 30, is_active: true, created_at: iso() }];
+  }
   await store.saveAll(db); await store.queue;
   console.log(DEMO ? '[DB] 初始化演示数据集' : '[DB] 初始化正式（空白）数据集');
 }
@@ -158,6 +165,8 @@ let lastCollectResult = null;
 const agentHub = createAgentHub({ DATA_DIR, env: process.env, log });
 // SSH 通道：服务器终端与文件管理
 const sshHub = createSSHHub({ DATA_DIR, db: () => db, env: process.env, log });
+// 大模型代理：第三方接口 + 本地规则回退
+const llm = require('./llm.js');
 const k8s = createK8sRouter({
   audit, getDb: () => db, persist, log, DATA_DIR, env: process.env });
 const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
@@ -228,6 +237,8 @@ function cardData(){const online=db.servers.filter(s=>serverStatus(s)==='online'
 function thresholdFor(server,metric){const template=db.templates.find(t=>t.id===server.templateId);return template?.[metric] ?? db.settings.globalThresholds[metric] ?? 90;}
 function evaluateMetrics(s) {for(const rule of db.rules.filter(r=>r.enabled)){const val=s[rule.metric];if(Number(val)<Number(rule.threshold))continue; const key=`metric:${rule.id}:${s.id}`; if(db.alerts.some(a=>a.sourceKey===key&&a.status==='open'))continue;db.alerts.unshift({id:makeId('alert'),serverId:s.id,title:`${s.name} ${rule.name}`,message:`${rule.metric.toUpperCase()} ${val}% 已达到阈值 ${rule.threshold}%`,level:rule.level,status:'open',source:'自动告警',sourceKey:key,createdAt:iso()});log('alert',`${s.name} 触发自动告警：${rule.name}`,'monitor');} }
 function publicState(){const cleanSettings=(({id,...rest})=>rest)(Object.assign({},DEFAULT_SETTINGS,db.settings));return { ...db, settings:cleanSettings, metrics:db.metrics, k8sClusters:k8s.count(), meta:{demo:DEMO,uptimeSeconds:Math.floor((Date.now()-startedAt)/1000),agentConfigured:!!process.env.AGENT_TOKEN,monitorEnabled:process.env.MONITOR_ENABLED==='1',k8sMutations:process.env.K8S_ALLOW_MUTATIONS!=='0',storage:store.name,serverTime:iso()} };}
+/** 本地规则问答（大模型不可用时的回脱）。 */
+function assistantReply(question){const q=String(question||'').toLowerCase();if(/离线|失联|心跳/.test(q)){const servers=db.servers.filter(s=>serverStatus(s)==='offline');return `当前有 ${servers.length} 台离线主机：${servers.map(s=>`${s.name} (${s.ip})`).join('、')||'无'}。\n建议检查主机网络、SSH 连通性、Agent 进程及接入令牌。`;}if(/磁盘|容量|存储/.test(q)){const x=db.servers.filter(s=>s.disk>=85).sort((a,b)=>b.disk-a.disk);return `磁盘占用较高的节点：${x.map(s=>`${s.name} ${s.disk}%`).join('、')||'暂无'}。\n建议清理非关键日志，确认文件系统空间和备份归档策略。`;}if(/告警|故障/.test(q)){const a=db.alerts.filter(x=>x.status==='open');return `当前待处理告警 ${a.length} 条，其中严重 ${a.filter(x=>x.level==='critical').length} 条。\n优先事件：${a.slice(0,4).map(x=>x.title).join('、')||'无'}。\n请到“告警中心”确认或标记恢复。`;}if(/巡检|建议|风险/.test(q)){return `当前巡检记录 ${db.inspections.length} 项。建议依次处理：\n1. 离线节点和业务可用性；\n2. 磁盘阈值超过 90% 的主机；\n3. 持续 CPU / 内存高负载；\n4. 验证近期备份快照。\n你可以进入“AI 巡检中心”执行新的规则扫描。`;}return `目前已登记 ${db.servers.length} 台服务器，在线 ${db.servers.filter(s=>serverStatus(s)==='online').length} 台，待处理告警 ${db.alerts.filter(a=>a.status==='open').length} 条。\n我可以根据当前平台数据回答“离线主机”“磁盘风险”“当前告警”和“巡检建议”等问题。此功能为规则问答，并非接入大模型的生成式 AI。`;}
 function inspect(){const findings=[];for(const s of db.servers){const off=serverStatus(s)==='offline'; if(off)findings.push({id:makeId('risk'),serverId:s.id,title:'节点离线风险',severity:'critical',description:`${s.name} 心跳超时或已标记离线。`,suggestion:'检查网络、电源、防火墙及 Agent 服务。',time:iso()});for(const metric of ['cpu','memory','disk']){const val=Number(s[metric]);const limit=thresholdFor(s,metric); if(val>=limit)findings.push({id:makeId('risk'),serverId:s.id,title:`${{cpu:'CPU',memory:'内存',disk:'磁盘'}[metric]}负载偏高`,severity:val>=limit+5?'critical':'warning',description:`${s.name} 当前 ${val}%，阈值 ${limit}%。`,suggestion:metric==='disk'?'清理日志、检查大文件并评估磁盘扩容。':metric==='cpu'?'定位高 CPU 进程，分析负载和近期发布。':'排查内存泄漏并评估扩容。',time:iso()});}}
 for(const m of db.monitors.filter(m=>m.enabled&&m.status==='down'))findings.push({id:makeId('risk'),serverId:m.serverId||'',title:'服务可用性风险',severity:'critical',description:`服务 ${m.name} 当前不可达。`,suggestion:'检查服务健康、证书、域名解析与网络链路。',time:iso()}); db.inspections=findings;log('inspection',`完成规则巡检，共发现 ${findings.length} 项风险`,'inspection');persist();return findings;}
 async function checkMonitor(m){m.lastChecked=iso();m.demo=false;try {if(process.env.ALLOW_PRIVATE_MONITORS!=='1'){const host=new URL(m.url).hostname;const answers=await dns.lookup(host,{all:true});if(answers.some(a=>isPrivateIp(a.address)))throw new Error('DNS 解析至私网地址，检查已阻止');}const started=Date.now();const result=await fetch(m.url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{'User-Agent':'GuanXing-Monitor/1.0'}});m.latency=Date.now()-started;m.httpStatus=result.status;m.status=result.status===Number(m.expectedStatus)?'up':'down';m.message=`HTTP ${result.status}`;}catch(e){m.status='down';m.latency=null;m.message=clean(e.message,150);}if(m.status==='down'&&!db.alerts.some(a=>a.sourceKey===`monitor:${m.id}`&&a.status==='open')){db.alerts.unshift({id:makeId('alert'),serverId:m.serverId,title:`服务异常：${m.name}`,message:m.message,level:'critical',status:'open',source:'服务监控',sourceKey:`monitor:${m.id}`,createdAt:iso()});log('alert',`服务 ${m.name} 检测失败：${m.message}`,'monitor');}persist();return m;}
@@ -527,6 +538,98 @@ const server = http.createServer(async(req,res)=>{
         });
         child.on('error',(e)=>{if(keyFile&&keyFile.startsWith(DATA_DIR))try{fs.unlinkSync(keyFile);}catch{}resolve(fail(res,502,e.message));});
       });
+    }
+    /* ---------------- 大模型代理 ---------------- */
+    if(req.method==='GET'&&p==='/api/llm/providers'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      return send(res,200,{providers:(db.llm_providers||[]).map(llm.sanitize)});
+    }
+    if(req.method==='POST'&&p==='/api/llm/providers'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const o=await body(req);
+      const kind=['builtin','openai','azure'].includes(o.kind)?o.kind:'builtin';
+      if(kind!=='builtin'&&!clean(o.base_url))return fail(res,400,'接口地址必填');
+      if(kind!=='builtin'&&!clean(o.model))return fail(res,400,'模型名称必填');
+      const enc=kind==='builtin'?{encrypted:'',scheme:'none'}:llm.encryptKey(clean(o.api_key||''));
+      const rec={id:makeId('llm'),name:clean(o.name)||'新接口',kind,api_key_encrypted:enc.encrypted,base_url:clean(o.base_url),model:clean(o.model),temperature:bounded(o.temperature,0,2,0.7),timeout_sec:bounded(o.timeout_sec,5,300,60),is_active:!!o.is_active,created_at:iso()};
+      db.llm_providers=[rec,...(db.llm_providers||[])];
+      log('llm',`新增大模型接口 ${rec.name}（${rec.kind}）`);
+      persist();return send(res,201,llm.sanitize(rec));
+    }
+    if(req.method==='PATCH'&&/^\/api\/llm\/providers\/\w+$/.test(p)){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const id=p.split('/').pop();
+      const rec=(db.llm_providers||[]).find(x=>x.id===id);
+      if(!rec)return fail(res,404,'接口不存在');
+      const o=await body(req);
+      if(o.name!==undefined)rec.name=clean(o.name)||'新接口';
+      if(o.kind!==undefined)rec.kind=['builtin','openai','azure'].includes(o.kind)?o.kind:'builtin';
+      if(o.base_url!==undefined)rec.base_url=clean(o.base_url);
+      if(o.model!==undefined)rec.model=clean(o.model);
+      if(o.temperature!==undefined)rec.temperature=bounded(o.temperature,0,2,0.7);
+      if(o.timeout_sec!==undefined)rec.timeout_sec=bounded(o.timeout_sec,5,300,60);
+      if(o.is_active!==undefined)rec.is_active=!!o.is_active;
+      if(o.api_key&&o.api_key.trim()){const e=llm.encryptKey(clean(o.api_key));rec.api_key_encrypted=e.encrypted;}
+      if(o.set_active!==undefined){
+        if(o.set_active){for(const x of db.llm_providers||[])x.is_active=false;}
+        rec.is_active=!!o.set_active;
+      }
+      log('llm',`更新大模型接口 ${rec.name}`);
+      persist();return send(res,200,llm.sanitize(rec));
+    }
+    if(req.method==='DELETE'&&/^\/api\/llm\/providers\/\w+$/.test(p)){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const i=(db.llm_providers||[]).findIndex(x=>x.id===p.split('/').pop());
+      if(i<0)return fail(res,404,'接口不存在');
+      const name=db.llm_providers[i].name;
+      db.llm_providers.splice(i,1);
+      log('llm',`删除大模型接口 ${name}`);
+      persist();return send(res,200,{ok:true});
+    }
+    if(req.method==='POST'&&p==='/api/llm/chat'){
+      const o=await body(req);
+      const q=clean(o.question,4000);
+      if(!q)return fail(res,400,'问题不能为空');
+      const active=(db.llm_providers||[]).find(x=>x.is_active);
+      if(!active||active.kind==='builtin'){
+        const reply=assistantReply(q);
+        return send(res,200,{answer:reply,provider:'builtin',finish_reason:'builtin'});
+      }
+      const messages=[{role:'system',content:`你是一名运维助手，基于以下平台数据作答。当前有 ${db.servers.length} 台服务器、${db.monitors.length} 项服务监控、${db.alerts.filter(a=>a.status==='open').length} 条待处理告警。回答要简洁、可操作，优先给出具体命令或检查步骤。`},{role:'user',content:q}];
+      const extra=o.extra||{};
+      try{
+        const answer=await llm.chatComplete(active,messages,{extra});
+        return send(res,200,{answer,provider:active.name,finish_reason:'stop'});
+      }catch(e){
+        log('llm',`大模型 ${active.name} 调用失败：${e.message}`);
+        const fallback=assistantReply(q);
+        return send(res,200,{answer:fallback,provider:'builtin',finish_reason:'fallback',error:e.message});
+      }
+    }
+    /* SSE 流式问答：返回 text/event-stream，前端逐段追加 */
+    if(req.method==='POST'&&p==='/api/llm/chat/stream'){
+      const o=await body(req);
+      const q=clean(o.question,4000);
+      if(!q)return fail(res,400,'问题不能为空');
+      const active=(db.llm_providers||[]).find(x=>x.is_active);
+      if(!active||active.kind==='builtin'){
+        res.setHeader('Content-Type','text/event-stream');
+        res.setHeader('Cache-Control','no-cache');
+        res.write('data:'+JSON.stringify({text:assistantReply(q),provider:'builtin'})+'\n\n');
+        res.end();return;
+      }
+      res.setHeader('Content-Type','text/event-stream');
+      res.setHeader('Cache-Control','no-cache');
+      const messages=[{role:'system',content:`你是一名运维助手，基于平台数据作答。当前有 ${db.servers.length} 台服务器、${db.monitors.length} 项服务监控、${db.alerts.filter(a=>a.status==='open').length} 条待处理告警。回答要简洁、可操作，优先给出具体命令或检查步骤。`},{role:'user',content:q}];
+      const stream=llm.chatStream(active,messages,{extra:o.extra||{}});
+      stream.readable.pipe(res,{end:false});
+      stream.readable.on('end',()=>{res.end();});
+      stream.promise.catch((e)=>{
+        log('llm',`流式问答失败：${e.message}`);
+        if(!res.writableEnded)res.write('data:'+JSON.stringify({text:'',error:e.message,provider:'builtin'})+'\n\n');
+        res.end();
+      });
+      return;
     }
     /* ---------------- 健康诊断 ---------------- */
     if(req.method==='GET'&&p==='/api/diagnostics'){
