@@ -4,7 +4,7 @@
  */
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { runAgent, TOOLS, BLOCKED } = require('../llm-agent.js');
+const { runAgent, TOOLS, API_CATALOG, BLOCKED } = require('../llm-agent.js');
 
 function makeDb() {
   return {
@@ -223,4 +223,115 @@ test('runAgent：LLM 调用异常时回退并给出提示', async () => {
   });
   assert.equal(r.finish_reason, 'error');
   assert.match(r.answer, /失败|503/);
+});
+
+/* ---------------- call_api：全平台操控 ---------------- */
+
+function stubForTools(toolCalls, finalText) {
+  let called = false;
+  return {
+    chatMessage: async (provider, messages) => {
+      if (called || messages.some((m) => m.role === 'tool')) return { content: finalText, tool_calls: null, finish_reason: 'stop' };
+      called = true;
+      return { content: '', tool_calls: toolCalls.map((c, i) => ({ id: `tc${i + 1}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })), finish_reason: 'tool_calls' };
+    }
+  };
+}
+
+test('platform_api_catalog：返回模块清单，可按模块过滤', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    llm: stubForTools([{ name: 'platform_api_catalog', args: { module: 'k8s' } }], 'ok'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '有哪些 k8s 接口', actor: 'admin', actorName: '管理员'
+  });
+  const shown = String(r.steps[0].result);
+  // 展示用结果经过截断，只验证关键内容；过滤逻辑用 API_CATALOG 直接验证
+  assert.match(shown, /"module":"k8s"/, '返回 k8s 模块条目');
+  assert.ok(!/"module":"helm"/.test(shown.split('"apis":')[1] || ''), 'apis 里不含其他模块');
+  const k8sApis = API_CATALOG.filter((a) => a.module === 'k8s');
+  assert.ok(k8sApis.length >= 15, 'k8s 模块接口数量');
+  assert.ok(k8sApis.some((a) => a.path === '/api/k8s/clusters'), '集群列表路径');
+  assert.ok(k8sApis.some((a) => a.path.includes('/action') && /confirm/.test(JSON.stringify(a.body)), '写操作标注 confirm'));
+  const mods = new Set(API_CATALOG.map((a) => a.module));
+  for (const m of ['servers', 'monitors', 'alerts', 'rules', 'templates', 'backups', 'agents', 'ssh', 'collect', 'rbac', 'audit', 'change-plans', 'k8s', 'helm', 'registry', 'llm']) assert.ok(mods.has(m), `缺少模块 ${m}`);
+  // 目录里每条路径都以 /api/ 开头，body/query 为对象字面量
+  for (const a of API_CATALOG) assert.ok(a.path.startsWith('/api/'), `非法路径 ${a.path}`);
+});
+
+test('call_api：进程内调用，结果回传模型', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const seen = [];
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    platformCall: async (c) => { seen.push(c); return { status: 200, body: { servers: db.servers.length } }; },
+    llm: stubForTools([{ name: 'call_api', args: { method: 'GET', path: '/api/state', summary_fields: ['servers'] } }], '共 2 台'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '几台服务器', actor: 'admin', actorName: '管理员'
+  });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], { method: 'GET', path: '/api/state', body: undefined });
+  assert.equal(String(r.steps[0].result), '{"servers":2}', 'summary_fields 生效且结果回传');
+});
+
+test('call_api：拦截越界路径（非 /api、llm 递归、登录会话）', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  let invoked = 0;
+  const blockedPaths = ['/etc/passwd', '/api/llm/chat', '/api/login', '/api/agent/report'];
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    platformCall: async () => { invoked++; return { status: 200, body: {} }; },
+    llm: stubForTools(blockedPaths.map((path) => ({ name: 'call_api', args: { method: 'POST', path } })), 'done'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: 'x', actor: 'admin', actorName: '管理员'
+  });
+  assert.equal(invoked, 0, '越界路径不应真正调用平台');
+  assert.equal(r.steps.length, 4);
+  assert.ok(r.steps.every((s) => s.error), '每个都被拒绝');
+});
+
+test('call_api：上游 4xx 以错误形式返回给模型，不抛出', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    platformCall: async () => ({ status: 403, body: { error: '没有权限' } }),
+    llm: stubForTools([{ name: 'call_api', args: { method: 'DELETE', path: '/api/servers/s1' } }], '无权限'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: 'x', actor: 'admin', actorName: '管理员'
+  });
+  assert.match(r.steps[0].error, /HTTP 403.*没有权限/);
+});
+
+test('call_api：写操作写审计，读操作不写', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const audit = makeAudit();
+  const base = {
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit, persist: () => {},
+    platformCall: async () => ({ status: 200, body: { ok: true } }),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: 'x', actor: 'admin', actorName: '管理员'
+  };
+  await runAgent({ ...base, llm: stubForTools([{ name: 'call_api', args: { method: 'GET', path: '/api/state' } }], 'ok') });
+  assert.equal(audit.records.length, 0, 'GET 不审计');
+  await runAgent({ ...base, llm: stubForTools([{ name: 'call_api', args: { method: 'PATCH', path: '/api/settings', body: { appName: 'x' } } }], 'ok') });
+  assert.equal(audit.records.length, 1, 'PATCH 审计');
+  assert.equal(audit.records[0].action, 'llm-agent-api');
+  assert.equal(audit.records[0].result, 'success');
+});
+
+test('TOOLS：包含 call_api 与 platform_api_catalog', () => {
+  const names = TOOLS.map((t) => t.function.name);
+  assert.ok(names.includes('call_api'));
+  assert.ok(names.includes('platform_api_catalog'));
 });

@@ -250,7 +250,45 @@ const contentType={'.html':'text/html','.css':'text/css','.js':'application/java
 // 彻底避免「更新后浏览器仍用旧缓存」导致页面样式错乱的问题。
 function staticFile(req,res,pathName){let asset=pathName==='/'?'/index.html':pathName;if(!/^\/[a-zA-Z0-9._/-]+$/.test(asset)||asset.includes('..'))return fail(res,404,'Not found');const file=path.resolve(FRONTEND,'.'+asset);if(!file.startsWith(FRONTEND+path.sep))return fail(res,404,'Not found');try{const stats=fs.statSync(file);if(!stats.isFile())throw new Error();res.writeHead(200,{'Content-Type':`${contentType[path.extname(file)]||'application/octet-stream'}; charset=utf-8`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});fs.createReadStream(file).pipe(res);}catch{fail(res,404,'页面不存在');}}
 function downloadBackup(req,res,id){const row=db.backups.find(b=>b.id===id);if(!row)return fail(res,404,'备份不存在');const file=path.join(BACKUP_DIR,`${id}.json`);if(!fs.existsSync(file))return fail(res,404,'备份文件丢失');res.writeHead(200,{'Content-Type':'application/json','Content-Disposition':`attachment; filename="guanxing-backup-${id}.json"`,'Cache-Control':'no-store'});fs.createReadStream(file).pipe(res);}
-const server = http.createServer(async(req,res)=>{
+/**
+ * 进程内调用平台 API（供运维 Agent 的 call_api 工具使用）。
+ * 用伪造的 req/res 走一遍真实路由：权限校验、参数校验、审计、K8S 确认机制全部原样生效。
+ * 身份取自透传的会话 cookie（即发起对话的登录用户），不提升权限。
+ */
+async function platformCall({ method, path, body, cookieHeader }) {
+  const result = { status: 0, body: null, headers: {} };
+  const fakeRes = {
+    statusCode: 200, headersSent: false, writableEnded: false,
+    setHeader(k, v) { result.headers[String(k).toLowerCase()] = v; },
+    getHeader(k) { return result.headers[String(k).toLowerCase()]; },
+    removeHeader(k) { delete result.headers[String(k).toLowerCase()]; },
+    writeHead(status, headers) { this.statusCode = status; if (headers) for (const [k, v] of Object.entries(headers)) result.headers[String(k).toLowerCase()] = v; this.headersSent = true; },
+    write(chunk) { result.body = (result.body || '') + (Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)); return true; },
+    end(chunk) { if (chunk !== undefined && chunk !== null) this.write(chunk); this.headersSent = true; this.writableEnded = true; },
+    on() { return this; }, once() { return this; }, emit() { return false; }, setTimeout() { return this; }
+  };
+  const req = {
+    method: String(method || 'GET').toUpperCase(),
+    url: path,
+    headers: { host: `127.0.0.1:${PORT}`, 'content-type': 'application/json', ...(cookieHeader ? { cookie: String(cookieHeader) } : {}) },
+    socket: { remoteAddress: '127.0.0.1' },
+    [Symbol.asyncIterator]: body === undefined ? (async function* () {}) : (async function* () { yield Buffer.from(JSON.stringify(body)); })
+  };
+  // K8S/registry/helm 路由的审计取 req.__user；这里按透传的会话解析出真实用户
+  try { const u = currentUser(req); if (u) req.__user = { id: u.id, username: u.username, displayName: u.displayName || u.username }; } catch { /* 鉴权失败时由路由自己返回 401 */ }
+  try {
+    await handleRequest(req, fakeRes);
+  } catch (e) {
+    result.status = fakeRes.statusCode >= 400 ? fakeRes.statusCode : 500;
+    result.body = { error: e.message };
+    return result;
+  }
+  result.status = fakeRes.statusCode || 200;
+  if (typeof result.body === 'string') { try { result.body = JSON.parse(result.body); } catch { /* 保留文本（如 CSV） */ } }
+  return result;
+}
+const server = http.createServer(handleRequest);
+async function handleRequest(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
   const url=new URL(req.url, `http://${req.headers.host||'localhost'}`);const p=url.pathname;
   if(!p.startsWith('/api/')) return req.method==='GET'?staticFile(req,res,p):fail(res,405,'Method not allowed');
@@ -648,7 +686,9 @@ const server = http.createServer(async(req,res)=>{
           createBackup:(name)=>{const rec={id:makeId('bk'),name:name||`快照 ${new Date().toLocaleString('zh-CN',{hour12:false})}`,createdAt:iso(),data:JSON.parse(JSON.stringify({servers:db.servers,monitors:db.monitors,templates:db.templates,rules:db.rules,settings:db.settings}))};db.backups.unshift(rec);persist();log('backup',`Agent 创建备份快照 ${rec.name}`);return rec;},
           persist, provider:active,
           question:q,
-          actor:user?user.username:'admin', actorName:user?user.displayName||user.username:'管理员'
+          actor:user?user.username:'admin', actorName:user?user.displayName||user.username:'管理员',
+          // 进程内调用平台 API：透传当前用户的会话 cookie，鉴权/权限/审计与浏览器请求完全一致
+          platformCall:({method,path,body})=>platformCall({method,path,body,cookieHeader:req.headers.cookie})
         });
         log('llm',`Agent 任务完成（${r.steps.length} 次工具调用，finish=${r.finish_reason}）`);
         return send(res,200,r);
@@ -886,7 +926,7 @@ const server = http.createServer(async(req,res)=>{
     }
     return fail(res,404,'接口不存在');
   } catch(e){console.error('[API Error]',e);return fail(res,e.message?.includes('请求体过大')?413:400,e.message||'服务器错误');}
-});
+}
 // 进入容器终端：WebSocket 升级走独立通道。浏览器无法为 WebSocket 附加 Authorization，
 // 因此先用 /api/k8s/clusters/:id/exec-ticket 换取一次性票据，再连接 /api/k8s/exec?t=<ticket>。
 server.on('upgrade',(req,socket,head)=>{

@@ -19,8 +19,8 @@ const { chatMessage, sanitize: llmSanitize } = require('./llm.js');
 /** 危险命令黑名单（与 /api/agents/task 一致） */
 const BLOCKED = /\b(rm\s+-rf\s+\/|mkfs|dd\s+if=|shutdown|reboot|halt|poweroff|:\(\)\s*\{)/i;
 
-const MAX_ROUNDS = 8;
-const DEADLINE_MS = 120000;
+const MAX_ROUNDS = 24;
+const DEADLINE_MS = 300000;
 const TOOL_RESULT_LIMIT = 600;
 
 function truncate(v, n = TOOL_RESULT_LIMIT) {
@@ -195,8 +195,144 @@ const TOOLS = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'call_api',
+      description: '调用平台任意 HTTP API，覆盖平台全部功能：K8S 集群/节点/工作负载/容器组/服务与路由/存储/配置与密钥/事件/自定义资源/清单部署、Helm 应用市场、镜像仓库、采集数据源、变更审批、审计日志、用户与角色、告警规则、监控模板、备份、日志导出等。路径以 /api/ 开头，query 可直接拼在 path 里。不确定路径时先调用 platform_api_catalog 查询可用接口与参数。K8S 写操作必须在 body 里带 confirm:true。通过进程内调用执行，沿用当前登录用户的权限，所有写操作自动记录审计。',
+      parameters: {
+        type: 'object',
+        properties: {
+          method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'], description: 'HTTP 方法' },
+          path: { type: 'string', description: 'API 路径，以 /api/ 开头' },
+          body: { type: 'object', description: '请求体（JSON 对象，可选）' },
+          summary_fields: { type: 'array', items: { type: 'string' }, description: '可选，只返回结果的这些顶层字段以减少输出' }
+        },
+        required: ['method', 'path'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'platform_api_catalog',
+      description: '查询平台 API 目录：返回可供 call_api 调用的接口、用途和参数说明。第一次操作不熟悉的模块前先调用一次；传入 module 可只看某个模块（k8s/registry/helm/collect/rbac/audit/ssh/agents/servers/monitors/alerts/backups/settings/change-plans/llm/diagnostics）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          module: { type: 'string', description: '可选，模块名过滤' }
+        },
+        additionalProperties: false
+      }
+    }
   }
 ];
+
+/* ---------------------- 平台 API 目录（供模型发现接口；路径均与 server.js / 各路由真实实现核对） ---------------------- */
+const API_CATALOG = [
+  { module: 'servers', method: 'GET', path: '/api/state', desc: '平台全量状态（servers/alerts/monitors/templates/rules/inspections/backups/logs/metrics）' },
+  { module: 'servers', method: 'GET', path: '/api/dashboard', desc: '仪表盘汇总（在线数、告警分布、高负载主机、最近事件）' },
+  { module: 'servers', method: 'POST', path: '/api/servers', desc: '添加服务器', body: { name: '主机名(必填)', ip: 'IP(必填，不可重复)', group: '分组', type: '类型', os: '系统', templateId: '监控模板ID', collect: { mode: 'ssh|grafana|zabbix', enabled: true } } },
+  { module: 'servers', method: 'PATCH', path: '/api/servers/:id', desc: '编辑服务器', body: { name: '', ip: '', group: '', os: '', type: '', templateId: '', status: 'online|offline(手工标记)', collect: {} } },
+  { module: 'servers', method: 'DELETE', path: '/api/servers/:id', desc: '删除服务器' },
+  { module: 'servers', method: 'GET', path: '/api/reports/export', desc: '导出服务器清单 CSV' },
+  { module: 'monitors', method: 'POST', path: '/api/monitors', desc: '新增服务监控（HTTP 拨测）', body: { name: '名称', url: 'http(s) 地址（默认不允许私网地址）', interval: '间隔秒 30~3600', expectedStatus: '期望状态码', enabled: true, serverId: '关联服务器' } },
+  { module: 'monitors', method: 'PATCH', path: '/api/monitors/:id', desc: '编辑监控', body: { name: '', url: '', interval: 60, expectedStatus: 200, enabled: true, serverId: '' } },
+  { module: 'monitors', method: 'POST', path: '/api/monitors/:id/check', desc: '立即拨测一次' },
+  { module: 'monitors', method: 'DELETE', path: '/api/monitors/:id', desc: '删除监控' },
+  { module: 'monitors', method: 'GET', path: '/api/state', desc: '查看监控列表（取结果里的 monitors 字段；平台没有单独的列表接口）' },
+  { module: 'alerts', method: 'POST', path: '/api/alerts', desc: '人工创建告警', body: { title: '标题', message: '详情', serverId: '关联服务器', level: 'warning|critical' } },
+  { module: 'alerts', method: 'PATCH', path: '/api/alerts/:id', desc: '更新告警状态', body: { status: 'open|acknowledged|resolved' } },
+  { module: 'alerts', method: 'GET', path: '/api/state', desc: '查看告警列表（取结果里的 alerts 字段）' },
+  { module: 'rules', method: 'POST', path: '/api/rules', desc: '新增自动告警规则', body: { name: '规则名', metric: 'cpu|memory|disk', threshold: '阈值 1~100', level: 'warning|critical', enabled: true } },
+  { module: 'rules', method: 'PATCH', path: '/api/rules/:id', desc: '编辑规则（含启用/停用）', body: { name: '', threshold: 80, level: 'warning|critical', enabled: true } },
+  { module: 'rules', method: 'DELETE', path: '/api/rules/:id', desc: '删除规则' },
+  { module: 'templates', method: 'POST', path: '/api/templates', desc: '新建监控模板', body: { name: '模板名', description: '说明', cpu: 80, memory: 80, disk: 90 } },
+  { module: 'templates', method: 'PATCH', path: '/api/templates/:id', desc: '编辑模板', body: { name: '', description: '', cpu: 80, memory: 80, disk: 90 } },
+  { module: 'templates', method: 'DELETE', path: '/api/templates/:id', desc: '删除模板（被服务器引用时返回 409）' },
+  { module: 'inspection', method: 'POST', path: '/api/inspections/run', desc: '触发一次巡检，返回风险清单' },
+  { module: 'backups', method: 'POST', path: '/api/backups', desc: '创建备份快照' },
+  { module: 'backups', method: 'GET', path: '/api/backups/:id/download', desc: '下载备份文件' },
+  { module: 'backups', method: 'GET', path: '/api/state', desc: '查看备份列表（取结果里的 backups 字段）' },
+  { module: 'settings', method: 'PATCH', path: '/api/settings', desc: '修改平台设置', body: { appName: '系统名称', company: '副标题', autoRefresh: '刷新秒 10~300', autoRefreshEnabled: true } },
+  { module: 'logs', method: 'GET', path: '/api/logs/export', desc: '导出日志 CSV（query: from/to/type）' },
+  { module: 'logs', method: 'GET', path: '/api/dashboard', desc: '查看最近日志（取结果里的 lastEvents 字段）' },
+  { module: 'agents', method: 'GET', path: '/api/agents', desc: '列出已接入的 Agent 节点（含在线状态）' },
+  { module: 'agents', method: 'GET', path: '/api/agents/pending', desc: '列出待确认接入的 Agent' },
+  { module: 'agents', method: 'POST', path: '/api/agents/accept', desc: '确认接入 Agent', body: { agentId: 'Agent ID' } },
+  { module: 'agents', method: 'DELETE', path: '/api/agents?agentId=', desc: '移除 Agent' },
+  { module: 'agents', method: 'POST', path: '/api/agents/task', desc: '向 Agent 下发任务', body: { agentId: '', action: 'exec|kuboard-list|kuboard-get|kuboard-apply|kuboard-delete|kuboard-logs|system-info', payload: { command: 'action=exec 时为命令' }, timeoutMs: 120000 } },
+  { module: 'ssh', method: 'GET', path: '/api/ssh/info?serverId=', desc: '查询服务器的 SSH 配置状态' },
+  { module: 'ssh', method: 'GET', path: '/api/ssh/files?serverId=&dir=', desc: '列出远程目录' },
+  { module: 'ssh', method: 'POST', path: '/api/ssh/mkdir', desc: '远程创建目录', body: { serverId: '', dir: '/path' } },
+  { module: 'collect', method: 'GET', path: '/api/collect/sources', desc: '列出采集数据源' },
+  { module: 'collect', method: 'POST', path: '/api/collect/sources', desc: '新增数据源', body: { kind: 'ssh|grafana|zabbix', name: '', url: '', username: '', password: '', token: '' } },
+  { module: 'collect', method: 'DELETE', path: '/api/collect/sources/:id', desc: '删除数据源' },
+  { module: 'collect', method: 'POST', path: '/api/collect/run', desc: '立即执行一次全量采集' },
+  { module: 'collect', method: 'GET', path: '/api/collect/keys', desc: '列出 SSH 私钥' },
+  { module: 'rbac', method: 'GET', path: '/api/rbac/users', desc: '列出用户' },
+  { module: 'rbac', method: 'POST', path: '/api/rbac/users', desc: '新增/更新用户', body: { username: '', displayName: '', password: '', roles: [] } },
+  { module: 'rbac', method: 'GET', path: '/api/rbac/roles', desc: '列出角色及权限' },
+  { module: 'rbac', method: 'GET', path: '/api/rbac/projects', desc: '列出项目' },
+  { module: 'rbac', method: 'GET', path: '/api/rbac/me', desc: '当前用户的权限列表' },
+  { module: 'audit', method: 'GET', path: '/api/audit/events', desc: '查询审计日志（query: limit/category/action）' },
+  { module: 'audit', method: 'GET', path: '/api/audit/export', desc: '导出审计日志' },
+  { module: 'change-plans', method: 'GET', path: '/api/change-plans', desc: '列出变更审批单（query: status）' },
+  { module: 'change-plans', method: 'POST', path: '/api/change-plans', desc: '创建变更审批单（高风险操作先走审批）', body: { action: '变更类型(见 RISKY_ACTIONS)', title: '', target: '', targetKind: '', namespace: '', clusterId: '', payload: {}, diff: '变更差异说明' } },
+  { module: 'change-plans', method: 'POST', path: '/api/change-plans/:id', desc: '审批处理', body: { op: 'approve|reject|execute' } },
+  { module: 'change-plans', method: 'DELETE', path: '/api/change-plans/:id', desc: '删除变更单' },
+  { module: 'diagnostics', method: 'GET', path: '/api/diagnostics', desc: '平台健康诊断' },
+  { module: 'llm', method: 'GET', path: '/api/llm/providers', desc: '大模型接口列表（已脱敏）' },
+  { module: 'llm', method: 'POST', path: '/api/llm/providers', desc: '新增大模型接口', body: { name: '', kind: 'openai|azure|builtin', base_url: '填到域名即可', model: '', api_key: '', temperature: 0.7, timeout_sec: 60 } },
+  { module: 'llm', method: 'PATCH', path: '/api/llm/providers/:id', desc: '编辑/设为默认', body: { name: '', model: '', api_key: '留空不改', set_active: true } },
+  { module: 'llm', method: 'POST', path: '/api/llm/providers/:id/test', desc: '测试大模型连接' },
+  { module: 'llm', method: 'DELETE', path: '/api/llm/providers/:id', desc: '删除大模型接口' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters', desc: '集群列表（返回每个集群的 id；之后所有 K8S 调用都把 id 放进路径）' },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/clusters', desc: '接入集群（kubeconfig）', body: { name: '', kubeconfig: 'kubeconfig 内容', context: '', namespace: '' } },
+  { module: 'k8s', method: 'PATCH', path: '/api/k8s/clusters/:id', desc: '编辑集群（名称/启停/默认命名空间）' },
+  { module: 'k8s', method: 'DELETE', path: '/api/k8s/clusters/:id', desc: '移除集群' },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/clusters/:id/test', desc: '测试集群连通性' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/summary', desc: '集群总览：节点、工作负载、资源用量、异常计数' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/resources', desc: '列出资源（节点/工作负载/容器组/服务/路由/存储/配置等）', query: { kind: 'pods|deployments|statefulsets|daemonsets|services|ingresses|configmaps|secrets|pvc|nodes|namespaces|events…', namespace: '为空=全部', limit: 200 } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/object', desc: '读取单个资源的详情/YAML', query: { kind: '', namespace: '', name: '' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/search', desc: '在集群内按名称搜索资源', query: { q: '关键字', kinds: 'pods,deployments,services', namespace: '' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/search', desc: '跨集群统一搜索', query: { q: '关键字', kinds: 'pods,deployments,services', namespace: '' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/logs', desc: '读取容器组日志', query: { namespace: '', pod: '', container: '', tail: 200 } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/events', desc: '读取集群事件', query: { namespace: '' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/describe', desc: '资源 describe 信息', query: { kind: '', namespace: '', name: '' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/metrics', desc: '资源监控指标（节点/容器组用量）' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/discovery', desc: '集群支持的资源类型（API 发现）' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/crds', desc: '自定义资源定义列表' },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/files', desc: '容器内文件列表', query: { namespace: '', pod: '', path: '/' } },
+  { module: 'k8s', method: 'GET', path: '/api/k8s/clusters/:id/files/content', desc: '读取容器内文件内容', query: { namespace: '', pod: '', path: '' } },
+  { module: 'k8s', method: 'PUT', path: '/api/k8s/clusters/:id/files/content', desc: '写入容器内文件', body: { namespace: '', pod: '', path: '', content: '' } },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/clusters/:id/apply', desc: '应用 YAML 清单（创建/更新资源）', body: { confirm: true, namespace: '', manifest: 'YAML 文本或对象' } },
+  { module: 'k8s', method: 'PATCH', path: '/api/k8s/clusters/:id/object', desc: '局部更新资源', body: { kind: '', namespace: '', name: '', patch: {} } },
+  { module: 'k8s', method: 'PUT', path: '/api/k8s/clusters/:id/object', desc: '整体替换资源' },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/clusters/:id/action', desc: '工作负载操作：scale/restart/suspend/pause/rollback/cordon/uncordon/label/annotate/image（普通），drain/delete/evict/create（破坏性，必须 confirm:true）', body: { action: 'scale', kind: 'deployments', namespace: '', name: '', replicas: 3, confirm: true } },
+  { module: 'k8s', method: 'DELETE', path: '/api/k8s/clusters/:id/object', desc: '删除资源', body: { confirm: true }, query: { kind: '', namespace: '', name: '' } },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/clusters/:id/clone', desc: '克隆资源到其他命名空间/集群' },
+  { module: 'k8s', method: 'POST', path: '/api/k8s/cache/refresh', desc: '手动刷新集群缓存', query: { cluster: '' } },
+  { module: 'helm', method: 'GET', path: '/api/helm/repos', desc: 'Helm 仓库列表' },
+  { module: 'helm', method: 'POST', path: '/api/helm/repos', desc: '添加 Helm 仓库' },
+  { module: 'helm', method: 'POST', path: '/api/helm/repos/:id/sync', desc: '同步仓库索引' },
+  { module: 'helm', method: 'GET', path: '/api/helm/charts?repo=&q=', desc: '在应用市场搜索 Chart' },
+  { module: 'helm', method: 'GET', path: '/api/helm/charts/:repo/:chart/:version', desc: 'Chart 详情与可配置 values' },
+  { module: 'helm', method: 'GET', path: '/api/helm/apps', desc: '已安装的 Helm 应用' },
+  { module: 'helm', method: 'POST', path: '/api/helm/install', desc: '安装 Helm 应用', body: "{ confirm: true, repo: '', chart: '', version: '', name: '', namespace: '', clusterId: '', values: {} }" },
+  { module: 'helm', method: 'DELETE', path: '/api/helm/apps/:id', desc: '卸载 Helm 应用' },
+  { module: 'registry', method: 'GET', path: '/api/registry/registries', desc: '镜像仓库连接列表' },
+  { module: 'registry', method: 'POST', path: '/api/registry/registries', desc: '添加镜像仓库连接' },
+  { module: 'registry', method: 'POST', path: '/api/registry/registries/:id/test', desc: '测试仓库连接' },
+  { module: 'registry', method: 'GET', path: '/api/registry/registries/:id/repos', desc: '列出仓库内的镜像仓库' },
+  { module: 'registry', method: 'GET', path: '/api/registry/registries/:id/search?q=', desc: '搜索镜像' },
+  { module: 'registry', method: 'GET', path: '/api/registry/registries/:id/tags?repo=', desc: '列出镜像标签' },
+  { module: 'registry', method: 'GET', path: '/api/registry/registries/:id/manifest?repo=&tag=', desc: '读取镜像 manifest' },
+  { module: 'registry', method: 'POST', path: '/api/registry/registries/:id/push', desc: '推送镜像' },
+];
+
 
 function buildSystemPrompt(ctx) {
   return `你是「观星运维平台」的智能运维 Agent，可以真实地操作系统执行运维动作。
@@ -213,6 +349,13 @@ function buildSystemPrompt(ctx) {
 3. 命令执行失败（SSH 无凭据、Agent 不在线、安全策略拒绝）时，如实说明原因，不要反复重试相同命令。
 4. 危险命令（如 rm -rf /、shutdown、reboot）会被安全策略拒绝，不需要尝试。
 5. 给出最终回答时：先说明做了什么动作、结果如何，再给出建议。简洁、可执行，必要时给出命令示例。
+
+你可以操控整个平台（容器集群、Helm 应用、镜像仓库、采集、告警规则、模板、监控、备份、用户角色、变更审批等）：
+- 使用 call_api 调用平台接口；第一次接触某个模块时先调用 platform_api_catalog（可传 module 参数）查看该模块的接口和参数，不要凭猜测拼路径。
+- 上面列出的专用工具（list_servers、agent_exec、acknowledge_alert 等）是常用功能的快捷方式，优先使用；其余功能用 call_api。
+- 查询类（GET）可以直接执行；修改类（POST/PATCH/PUT/DELETE）在用户明确要求后才执行，并在最终回答里清楚说明做了哪些修改。
+- 删除资源、 drain 节点、卸载应用等破坏性操作必须得到用户明确指示；接口要求 confirm:true 时照做。
+- 列表类结果可能很长，请用 summary_fields 只取需要的字段。
 
 安全红线：你只能通过提供的工具操作平台，不能要求用户在外部终端执行命令。`;
 }
@@ -311,6 +454,33 @@ async function execTool(name, args, ctx) {
         return safe({ agent: agentId, count: Array.isArray(r.data) ? r.data.length : 0, resources: truncate(r.data, 1200) });
       } catch (e) { return bad(`kuboard 资源列表获取失败：${e.message}`); }
     }
+    case 'platform_api_catalog': {
+      const mod = String(args.module || '').trim().toLowerCase();
+      const list = mod ? API_CATALOG.filter((x) => x.module === mod) : API_CATALOG;
+      return safe({ total: list.length, modules: [...new Set(API_CATALOG.map((x) => x.module))], apis: list });
+    }
+    case 'call_api': {
+      if (typeof ctx.platformCall !== 'function') return bad('平台 API 调用通道未启用');
+      const method = String(args.method || 'GET').toUpperCase();
+      if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) return bad(`不支持的 HTTP 方法：${method}`);
+      let path = String(args.path || '').trim();
+      if (!path.startsWith('/api/') || path.startsWith('/api/llm/')) return bad('路径必须以 /api/ 开头，且不能调用 /api/llm/*（防止递归）');
+      if (/[\r\n]/.test(path)) return bad('路径包含非法字符');
+      // 防止通过 call_api 绕过：这些路径会改变凭据/会话，属于平台安全边界
+      if (/^\/api\/(login|logout|session|agent\/report)/.test(path)) return bad('该路径不允许通过 Agent 调用');
+      const body = args.body && typeof args.body === 'object' ? args.body : undefined;
+      try {
+        const r = await ctx.platformCall({ method, path, body });
+        if (r.status >= 400) return bad(`HTTP ${r.status}：${typeof r.body === 'object' && r.body ? (r.body.error || r.body.message || JSON.stringify(r.body).slice(0, 300)) : String(r.body).slice(0, 300)}`);
+        let payload = r.body;
+        if (Array.isArray(args.summary_fields) && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          const picked = {};
+          for (const k of args.summary_fields) if (k in payload) picked[k] = payload[k];
+          payload = picked;
+        }
+        return safe(payload);
+      } catch (e) { return bad(`调用失败：${e.message}`); }
+    }
     default:
       return bad(`未知工具：${name}`);
   }
@@ -340,7 +510,8 @@ async function runAgent(opts) {
     runInspection: opts.runInspection || (() => []),
     checkMonitor: opts.checkMonitor || (() => Promise.resolve()),
     createBackup: opts.createBackup || (() => ({ id: '', name: '', createdAt: '' })),
-    persist: opts.persist || (() => {})
+    persist: opts.persist || (() => {}),
+    platformCall: opts.platformCall || null
   };
 
   // 平台上下文摘要
@@ -383,6 +554,12 @@ async function runAgent(opts) {
             out = await execTool(toolName, args, ctx);
             if (toolName === 'agent_exec' || toolName === 'ssh_exec') {
               audit.record({ actor: opts.actor || 'admin', actorName: opts.actorName || '管理员', category: 'agent', action: 'llm-agent-exec', target: args.agent_id || args.server || '', clusterId: '', result: out.ok ? 'success' : 'failed', message: String(args.command || '').slice(0, 200) });
+            }
+            // call_api 的写操作（非 GET）记审计；被 Agent 自己拦截的尝试也记为 failed
+            if (toolName === 'call_api' && String(args.method || '').toUpperCase() !== 'GET') {
+              try {
+                audit.record({ actor: opts.actor || 'admin', actorName: opts.actorName || '管理员', category: 'agent', action: 'llm-agent-api', target: String(args.path || '').slice(0, 200), clusterId: '', result: out.ok ? 'success' : 'failed', message: `${String(args.method || '').toUpperCase()} ${String(args.path || '').slice(0, 120)}` });
+              } catch { /* 审计失败不影响主流程 */ }
             }
           } catch (e) {
             out = { ok: false, error: e.message };
@@ -431,4 +608,4 @@ async function llmCall(llm, provider, messages) {
   }
 }
 
-module.exports = { runAgent, TOOLS, MAX_ROUNDS, DEADLINE_MS, BLOCKED };
+module.exports = { runAgent, TOOLS, API_CATALOG, MAX_ROUNDS, DEADLINE_MS, BLOCKED };
