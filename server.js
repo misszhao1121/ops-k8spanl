@@ -13,6 +13,8 @@ const { runCollection } = require('./collector-runner');
 const { createAuditStore, RISKY_ACTIONS } = require('./audit');
 const { runDiagnostics } = require('./diagnostics');
 const { createHelmRouter } = require('./helm-api');
+const { createAgentHub } = require('./agent-hub');
+const { handleAgentUpgrade } = require('./agent-ws');
 const rbac = require('./rbac');
 
 // Tiny .env loader: no third-party dependencies, OS environment always takes priority.
@@ -119,6 +121,8 @@ function log(type, message, actor='admin') { db.logs.unshift({ id:makeId('log'),
 const audit = createAuditStore(DATA_DIR);
 // 最近一次定时采集的结果（供健康诊断展示）
 let lastCollectResult = null;
+// Agent 接入中心：节点管控、任务下发、探测确认
+const agentHub = createAgentHub({ DATA_DIR, env: process.env, log });
 const k8s = createK8sRouter({
   audit, getDb: () => db, persist, log, DATA_DIR, env: process.env });
 const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
@@ -322,6 +326,79 @@ const server = http.createServer(async(req,res)=>{
       if(!requirePerm(req,res,'platform:projects'))return;
       RBAC_STORE.removeProject(rbacProj[1]);
       return send(res,200,{ok:true});
+    }
+    /* ---------------- Agent 接入 ---------------- */
+    if(req.method==='GET'&&p==='/api/agents'){
+      return send(res,200,{
+        agents:agentHub.listAgents(),
+        pending:agentHub.listPending(),
+        stats:agentHub.stats(),
+        tokenConfigured:agentHub.tokenConfigured(),
+        actions:agentHub.TASK_ACTIONS
+      });
+    }
+    if(req.method==='GET'&&p==='/api/agents/info'){
+      const q=new URL(req.url,'http://x').searchParams;
+      const info=agentHub.info(clean(q.get('agentId'),64));
+      if(!info)return fail(res,404,'Agent 不存在');
+      return send(res,200,info);
+    }
+    if(req.method==='POST'&&p==='/api/agents/accept'){
+      const o=await body(req);
+      const agentId=clean(o.agentId,64);
+      if(!agentId)return fail(res,400,'请选择 Agent');
+      try{
+        const rec=agentHub.accept(agentId,{name:o.name,ip:o.ip,group:o.group});
+        // 接入后同步为正式主机（供监控与采集使用）
+        const existing=db.servers.find(s=>s.agentId===agentId);
+        if(existing){
+          existing.name=rec.name; existing.ip=rec.ip||existing.ip; existing.group=rec.group||existing.group;
+          existing.status='online'; existing.lastSeen=iso(); existing.demo=false;
+          persist();
+        }else{
+          db.servers.unshift({
+            id:makeId('server'),agentId,name:rec.name,ip:rec.ip||'',group:rec.group||'Agent 节点',
+            type:'Agent 节点',os:rec.os||'',cpu:0,memory:0,disk:0,status:'online',
+            lastSeen:iso(),demo:false,createdAt:iso(),templateId:'tpl-default'
+          });
+          persist();
+          log('agent',`主机 ${rec.name} 已由 Agent 接入`);
+        }
+        return send(res,200,{ok:true,agent:rec});
+      }catch(e){return fail(res,400,e.message);}
+    }
+    if(req.method==='DELETE'&&p==='/api/agents'){
+      const q=new URL(req.url,'http://x').searchParams;
+      const agentId=clean(q.get('agentId'),64);
+      if(!agentId)return fail(res,400,'缺少 agentId');
+      const removed=agentHub.remove(agentId);
+      const srv=db.servers.find(s=>s.agentId===agentId);
+      if(srv){db.servers=db.servers.filter(s=>s.agentId!==agentId);persist();log('agent',`移除 Agent 主机 ${srv.name}`);}
+      return send(res,200,{ok:true,removed});
+    }
+    if(req.method==='POST'&&p==='/api/agents/task'){
+      const o=await body(req);
+      const agentId=clean(o.agentId,64);
+      if(!agentId)return fail(res,400,'缺少 agentId');
+      const action=clean(o.action,40);
+      if(!agentHub.TASK_ACTIONS[action])return fail(res,400,'不支持的任务类型');
+      const payload=o.payload&&typeof o.payload==='object'?o.payload:{};
+      // 命令执行有额外安全约束
+      if(action==='exec'){
+        const cmd=String(payload.command||'').trim();
+        if(!cmd)return fail(res,400,'请填写要执行的命令');
+        if(cmd.length>2000)return fail(res,400,'命令过长');
+        const blocked=/\b(rm\s+-rf\s+\/|mkfs|dd\s+if=|shutdown|reboot|halt|poweroff|:\(\)\s*\{)/i;
+        if(blocked.test(cmd))return fail(res,403,'该命令被安全策略拒绝');
+      }
+      try{
+        const r=await agentHub.dispatch(agentId,action,payload,Number(o.timeoutMs)||120000);
+        if(audit)audit.record({actor:currentUser(req)?currentUser(req).username:'admin',actorName:currentUser(req)?currentUser(req).displayName:'管理员',category:'agent',action:'agent-'+action,target:agentId,clusterId:'',result:r.ok?'success':'failed',message:action==='exec'?String(payload.command||'').slice(0,200):(r.stdout||'').slice(0,200)});
+        return send(res,200,{ok:true,result:r});
+      }catch(e){return fail(res,502,e.message);}
+    }
+    if(req.method==='GET'&&p==='/api/agents/pending'){
+      return send(res,200,{pending:agentHub.listPending()});
     }
     /* ---------------- 健康诊断 ---------------- */
     if(req.method==='GET'&&p==='/api/diagnostics'){
@@ -531,7 +608,13 @@ const server = http.createServer(async(req,res)=>{
 // 进入容器终端：WebSocket 升级走独立通道。浏览器无法为 WebSocket 附加 Authorization，
 // 因此先用 /api/k8s/clusters/:id/exec-ticket 换取一次性票据，再连接 /api/k8s/exec?t=<ticket>。
 server.on('upgrade',(req,socket,head)=>{
-  k8s.upgrade(req,socket,{authorized}).then((handled)=>{if(!handled){try{socket.destroy();}catch{}}}).catch((e)=>{console.error('[WS Upgrade]',e.message);try{socket.destroy();}catch{}});
+  // Agent 通道优先（/api/agent/ws），其余交给 K8S exec 通道
+  handleAgentUpgrade({hub:agentHub,env:process.env,log},req,socket)
+    .then((handled)=>{
+      if(handled)return;
+      return k8s.upgrade(req,socket,{authorized}).then((h2)=>{if(!h2){try{socket.destroy();}catch{}}});
+    })
+    .catch((e)=>{console.error('[WS Upgrade]',e.message);try{socket.destroy();}catch{}});
 });
 // 初始化存储后再监听：避免启动早期数据未就绪时处理请求。
 if (DEMO) {
