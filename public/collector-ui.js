@@ -104,15 +104,19 @@ function collectFields(host) {
     { name: 'zabbixSourceId', label: 'Zabbix 数据源', type: 'select', options: zabbixOpts },
     { name: 'zabbixHostid', label: 'Zabbix 主机 ID（hostid）', ph: '101' }
   ];
+  // 表单读写助手：collect 与 mount 共用，因此定义在 collectFields 作用域
+  let formRoot = null;
+  const val = (n, d = '') => { const el = formRoot && formRoot.querySelector(`[name="${n}"]`); return el ? el.value : d; };
+  const chk = (n) => { const el = formRoot && formRoot.querySelector(`[name="${n}"]`); return el ? el.checked : false; };
+  const set = (n, v) => { const el = formRoot && formRoot.querySelector(`[name="${n}"]`); if (el) el.value = v; };
+  const setChk = (n, v) => { const el = formRoot && formRoot.querySelector(`[name="${n}"]`); if (el) el.checked = !!v; };
+
   const mount = (root, h2) => {
+    formRoot = root;
     const cur = (h2 && h2.collect) || {};
     const curMode = cur.mode || 'ssh';
     const modeSel = root.querySelector('[name="collectMode"]');
-    const val = (n, d = '') => { const el = root.querySelector(`[name="${n}"]`); return el ? el.value : d; };
-    const chk = (n) => { const el = root.querySelector(`[name="${n}"]`); return el ? el.checked : false; };
     if (modeSel) modeSel.value = curMode;
-    const set = (n, v) => { const el = root.querySelector(`[name="${n}"]`); if (el) el.value = v; };
-    const setChk = (n, v) => { const el = root.querySelector(`[name="${n}"]`); if (el) el.checked = !!v; };
     setChk('collectEnabled', cur.enabled !== false);
     set('sshHost', (cur.ssh && cur.ssh.host) || '');
     set('sshPort', (cur.ssh && cur.ssh.port) || 22);
@@ -191,6 +195,7 @@ function collectFields(host) {
     }
   };
   const collect = async (root) => {
+    if (root) formRoot = root;
     const mode = val('collectMode', 'ssh');
     const enabled = chk('collectEnabled');
     const out = { mode, enabled };
