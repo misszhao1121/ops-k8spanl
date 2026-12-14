@@ -167,6 +167,8 @@ const agentHub = createAgentHub({ DATA_DIR, env: process.env, log });
 const sshHub = createSSHHub({ DATA_DIR, db: () => db, env: process.env, log });
 // 大模型代理：第三方接口 + 本地规则回退
 const llm = require('./llm.js');
+// 运维 Agent：大模型工具调用循环（可执行命令、处置告警等）
+const runAgent = require('./llm-agent.js').runAgent;
 const k8s = createK8sRouter({
   audit, getDb: () => db, persist, log, DATA_DIR, env: process.env });
 const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
@@ -625,6 +627,34 @@ const server = http.createServer(async(req,res)=>{
         log('llm',`大模型 ${active.name} 调用失败：${e.message}`);
         const fallback=assistantReply(q);
         return send(res,200,{answer:fallback,provider:'builtin',finish_reason:'fallback',error:e.message});
+      }
+    }
+    /* Agent 执行模式：大模型通过工具调用真正操作系统（命令执行/告警处置/巡检/备份） */
+    if(req.method==='POST'&&p==='/api/llm/agent'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const o=await body(req);
+      const q=clean(o.question,2000);
+      if(!q)return fail(res,400,'问题不能为空');
+      const active=(db.llm_providers||[]).find(x=>x.is_active);
+      if(!active||active.kind==='builtin'){
+        return send(res,200,{answer:'Agent 执行模式需要先在「大模型配置」接入并启用一个真实大模型接口（当前使用本地规则引擎，无法执行操作）。',steps:[],provider:'builtin',finish_reason:'builtin'});
+      }
+      const user=currentUser(req);
+      try{
+        const r=await runAgent({
+          db:()=>db, agentHub, sshHub, log, audit,
+          runInspection:()=>{const findings=inspect();log('inspection',`Agent 触发巡检，发现 ${findings.length} 个风险项`);persist();return findings;},
+          checkMonitor:(m)=>checkMonitor(m),
+          createBackup:(name)=>{const rec={id:makeId('bk'),name:name||`快照 ${new Date().toLocaleString('zh-CN',{hour12:false})}`,createdAt:iso(),data:JSON.parse(JSON.stringify({servers:db.servers,monitors:db.monitors,templates:db.templates,rules:db.rules,settings:db.settings}))};db.backups.unshift(rec);persist();log('backup',`Agent 创建备份快照 ${rec.name}`);return rec;},
+          persist, provider:active,
+          question:q,
+          actor:user?user.username:'admin', actorName:user?user.displayName||user.username:'管理员'
+        });
+        log('llm',`Agent 任务完成（${r.steps.length} 次工具调用，finish=${r.finish_reason}）`);
+        return send(res,200,r);
+      }catch(e){
+        log('llm',`Agent 任务异常：${e.message}`);
+        return fail(res,502,e.message);
       }
     }
     /* SSE 流式问答：返回 text/event-stream，前端逐段追加 */

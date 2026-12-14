@@ -285,6 +285,27 @@ function createSSHHub({ DATA_DIR, db, env, log }) {
       });
     },
 
+    /**
+     * 在远程主机执行一条命令（一次性，非交互）。
+     * 返回 { code, stdout, stderr }，不抛错（除非凭据缺失/进程失败）。
+     * 命令过长、超时、输出超限都有保护。
+     */
+    execCommand(serverId, command, timeoutMs = 30000) {
+      const cfg = this.readServerSSH(serverId);
+      if (!cfg) return Promise.reject(new Error('该主机未配置 SSH 凭据，无法执行命令'));
+      if (String(command || '').length > 2000) return Promise.reject(new Error('命令过长（上限 2000 字符）'));
+      const { args, keyFile } = buildSSHArgs(cfg);
+      return new Promise((resolve, reject) => {
+        const child = spawn('ssh', [...args, `${cfg.user}@${cfg.host}`, String(command)], { timeout: Math.min(Math.max(timeoutMs, 5000), 60000), shell: false });
+        let out = '', err = '';
+        child.stdout.on('data', (d) => { if (out.length < 8192) out += d.toString('utf8'); });
+        child.stderr.on('data', (d) => { if (err.length < 4096) err += d.toString('utf8'); });
+        const onClose = (code) => { cleanupKey(keyFile); resolve({ code, stdout: out.slice(0, 8192), stderr: err.slice(0, 4096) }); };
+        child.on('close', onClose);
+        child.on('error', (e) => { cleanupKey(keyFile); reject(e); });
+      });
+    },
+
     stats: () => ({ tickets: TICKETS.size, sessions: SESSIONS.size })
   };
 

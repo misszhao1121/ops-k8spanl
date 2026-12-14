@@ -11,7 +11,7 @@
  * 注意：activeAlerts / openCount / onlineServers / statusOf / recommendations / iconBox 由 app.js 提供，
  *       本文件不再重复声明，避免与 app.js 顶层的 const 冲突。
  */
-const ASSISTANT = { state: { sending: false, notice: '', noticeKind: '' } };
+const ASSISTANT = { state: { sending: false, notice: '', noticeKind: '', agentMode: false, hasLLM: false } };
 window.ASSISTANT = ASSISTANT;
 
 /* 本地规则问答（与 server.js 的 assistantReply 同一套规则） */
@@ -41,6 +41,8 @@ async function assistantPage() {
   })();
   const active = providers.find((p) => p.is_active);
   const hasLLM = active && active.kind !== 'builtin';
+  ASSISTANT.state.hasLLM = hasLLM;
+  if (!hasLLM) ASSISTANT.state.agentMode = false;
 
   // 已接入大模型时，替换过时的本地规则欢迎语
   if (hasLLM && ui.chat.length === 1 && ui.chat[0].role === 'bot' && ui.chat[0].text.startsWith('你好！我是观星本地运维助手')) {
@@ -50,11 +52,21 @@ async function assistantPage() {
   // 回退/错误警告持久化：渲染时从 state 恢复，避免被 render() 清空
   const noticeHtml = ASSISTANT.state.notice ? `<div class="page-notice mt12" id="chat-notice" style="${ASSISTANT.state.noticeKind === 'error' ? 'color:#c0392b' : 'color:#a86b00'}">${h(ASSISTANT.state.notice)}</div>` : '<div class="page-notice mt12" id="chat-notice"></div>';
 
+  // Agent 模式：工具调用步骤卡片
+  const agentToggle = `<label class="agent-toggle" style="display:flex;align-items:center;gap:7px;font-size:12px;color:#5f7896;margin-top:9px"><input type="checkbox" id="agent-mode"${ASSISTANT.state.agentMode ? ' checked' : ''}/> Agent 执行模式：允许大模型实际操作（执行命令 / 处置告警 / 巡检 / 备份，全程审计）</label>`;
+  const bubbleOf = (m) => {
+    const stepsHtml = (m.steps || []).map((s) => `<div class="agent-step${s.error ? ' err' : ''}"><b>${h(s.tool)}</b><span class="agent-step-args">${h(JSON.stringify(s.args))}</span><span class="agent-step-out">${s.error ? '✗ ' + h(s.error) : '✓ ' + h(String(s.result || '').slice(0, 160))}</span><span class="agent-step-ms">${s.ms}ms</span></div>`).join('');
+    return `<div class="chat-bubble ${m.role}">${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}${h(m.text)}</div>`;
+  };
+  const agentWarn = ASSISTANT.state.agentMode && hasLLM ? '<div class="page-notice" style="color:#a86b00;font-size:12px">⚠ Agent 模式下大模型可在服务器上执行真实命令（危险命令被安全策略拦截，全部操作写入审计日志）。</div>' : '';
+
   return `<div class="ai-hero"><h2>✦ 观星智能运维助手</h2><p>汇总主机、服务、告警和巡检数据，${hasLLM ? `已接入大模型 <b>${h(active.name)}</b>（${active.model}）` : '使用本地规则引擎'}，为常见运维问题提供建议。</p><button class="button" data-action="run-inspection">${I('scan')} 执行全面巡检</button></div>
     <div class="section-grid"><div class="panel"><div class="panel-head"><div><div class="panel-title">智能建议</div><div class="panel-desc">根据当前监控快照自动生成</div></div></div>${recommendations().map((r) => `<div class="risk-card">${iconBox(r.icon)}<div><h4>${r.title}</h4><p>${r.description}</p></div></div>`).join('')}</div>
     <div class="panel"><div class="panel-head"><div><div class="panel-title">运维问答</div><div class="panel-desc">${hasLLM ? `由 ${h(active.name)} 生成 · <a href="#/llm-providers" class="link">管理接口</a>` : '本地规则驱动'}</div></div></div>
-      <div id="chat-messages" class="chat-messages">${ui.chat.map((m) => `<div class="chat-bubble ${m.role}">${h(m.text)}</div>`).join('')}</div>
+      <div id="chat-messages" class="chat-messages">${ui.chat.map(bubbleOf).join('')}</div>
       <form id="chat-form" class="chat-send"><input class="input" id="chat-input" placeholder="输入问题，例如：哪些服务器离线？" maxlength="1800" required/><button class="button primary" type="submit" id="chat-send">${I('arrow')} 发送</button></form>
+      ${agentToggle}
+      ${agentWarn}
       ${noticeHtml}
     </div></div>`;
 }
@@ -77,18 +89,35 @@ async function sendChat(question) {
   scrollChat();
 
   try {
-    const r = await api('/llm/chat', 'POST', { question: q });
-    const i = ui.chat.indexOf(placeholder);
-    if (i >= 0) ui.chat.splice(i, 1);
-    ui.chat.push({ role: 'bot', text: r.answer });
-    if (r.finish_reason === 'fallback') {
-      ASSISTANT.state.notice = `⚠ 大模型（${r.provider}）调用异常：${r.error}，本条回答来自本地规则回退。请到「大模型配置」点「测试连接」排查地址 / 密钥 / 模型。`;
-      ASSISTANT.state.noticeKind = 'warn';
-    } else if (r.error) {
-      ASSISTANT.state.notice = `注意：${r.error}`;
-      ASSISTANT.state.noticeKind = 'warn';
+    const agentMode = ASSISTANT.state.agentMode && ASSISTANT.state.hasLLM;
+    if (agentMode) {
+      const r = await api('/llm/agent', 'POST', { question: q });
+      const i = ui.chat.indexOf(placeholder);
+      if (i >= 0) ui.chat.splice(i, 1);
+      ui.chat.push({ role: 'bot', text: r.answer, steps: r.steps || [] });
+      if (r.finish_reason === 'builtin') {
+        ASSISTANT.state.notice = r.answer;
+        ASSISTANT.state.noticeKind = 'warn';
+      } else if (r.finish_reason === 'error') {
+        ASSISTANT.state.notice = `Agent 调用失败：${r.error || '未知错误'}`;
+        ASSISTANT.state.noticeKind = 'error';
+      } else {
+        ASSISTANT.state.notice = '';
+      }
     } else {
-      ASSISTANT.state.notice = '';
+      const r = await api('/llm/chat', 'POST', { question: q });
+      const i = ui.chat.indexOf(placeholder);
+      if (i >= 0) ui.chat.splice(i, 1);
+      ui.chat.push({ role: 'bot', text: r.answer });
+      if (r.finish_reason === 'fallback') {
+        ASSISTANT.state.notice = `⚠ 大模型（${r.provider}）调用异常：${r.error}，本条回答来自本地规则回退。请到「大模型配置」点「测试连接」排查地址 / 密钥 / 模型。`;
+        ASSISTANT.state.noticeKind = 'warn';
+      } else if (r.error) {
+        ASSISTANT.state.notice = `注意：${r.error}`;
+        ASSISTANT.state.noticeKind = 'warn';
+      } else {
+        ASSISTANT.state.notice = '';
+      }
     }
   } catch (e) {
     const i = ui.chat.indexOf(placeholder);
@@ -113,6 +142,14 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = form.querySelector('#chat-input');
   if (input) await sendChat(input.value);
+});
+
+/* Agent 模式开关 */
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'agent-mode') return;
+  ASSISTANT.state.agentMode = e.target.checked;
+  const warn = document.querySelector('.page-notice[style*="a86b00"]');
+  render();
 });
 
 /* 快捷问题按钮 */

@@ -4,13 +4,13 @@
  *
  * 职责：
  *   - 加密存储 API Key（AES-256-GCM，密钥来自环境变量 LLM_MASTER_KEY，未设置则明文存储）
- *   - 兼容 OpenAI 格式接口（/v1/chat/completions）与 SSE 流式返回
- *   - 超时控制、输出截断、敏感字段脱敏日志
+ *   - 兼容 OpenAI 格式接口（/v1/chat/completions），支持非流式 / SSE 流式 / 工具调用（function calling）
+ *   - 超时控制、输出截断、敏感字段脱敏
  *
  * 支持的 kind：
  *   openai      — 标准 OpenAI 兼容接口（base_url + model）
- *   azure       — Azure OpenSAI（api-version 通过 extra.apiVersion 传入）
- *   builtin     — 本地规则引擎（不联网）
+ *   azure       — Azure OpenAI（api-version 通过 opts.apiVersion 传入）
+ *   builtin     — 本地规则引擎（不联网，由 server.js 处理）
  */
 const https = require('node:https');
 const http = require('node:http');
@@ -69,11 +69,11 @@ function normalizeBaseUrl(base) {
   return u;
 }
 
-/** 发起一次 chat/completions 请求（非流式）。返回 Promise<string>（content）。 */
-function chatComplete(provider, messages, opts = {}) {
+/** 发起一次 chat/completions 请求。返回 {content, tool_calls, finish_reason, usage}。 */
+function chatMessage(provider, messages, opts = {}) {
   const key = decryptKey(provider.api_key_encrypted);
   const url = new URL(normalizeBaseUrl(provider.base_url) + '/v1/chat/completions');
-  const path = provider.kind === 'azure'
+  const reqPath = provider.kind === 'azure'
     ? `/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${encodeURIComponent(opts.apiVersion || '2024-02-15')}`
     : '/v1/chat/completions';
   const payload = JSON.stringify(buildRequest(provider.kind, provider.model, messages, provider.temperature, opts.extra));
@@ -83,7 +83,7 @@ function chatComplete(provider, messages, opts = {}) {
   return new Promise((resolve, reject) => {
     const req = mod.request({
       hostname: url.hostname, port: url.port || (url.protocol === 'https:' ? 443 : 80),
-      path, method: 'POST',
+      path: reqPath, method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(payload),
@@ -104,14 +104,26 @@ function chatComplete(provider, messages, opts = {}) {
         }
         try {
           const j = JSON.parse(body);
-          const text = j.choices?.[0]?.message?.content || j.choices?.[0]?.text || '';
-          resolve(String(text).trim());
+          const choice = j.choices?.[0] || {};
+          const msg = choice.message || {};
+          resolve({
+            content: typeof msg.content === 'string' ? msg.content.trim() : (msg.content || ''),
+            tool_calls: Array.isArray(msg.tool_calls) ? msg.tool_calls : null,
+            finish_reason: choice.finish_reason || 'stop',
+            usage: j.usage || null
+          });
         } catch (e) { reject(new Error('大模型返回了非 JSON 响应')); }
       });
     });
     req.write(payload);
     req.end();
   });
+}
+
+/** 发起一次 chat/completions 请求（非流式）。返回 Promise<string>（content）。 */
+async function chatComplete(provider, messages, opts = {}) {
+  const m = await chatMessage(provider, messages, opts);
+  return m.content;
 }
 
 /**
@@ -121,7 +133,7 @@ function chatComplete(provider, messages, opts = {}) {
  */
 function chatStream(provider, messages, opts = {}) {
   const key = decryptKey(provider.api_key_encrypted);
-  const path = provider.kind === 'azure'
+  const reqPath = provider.kind === 'azure'
     ? `/openai/deployments/${encodeURIComponent(provider.model)}/chat/completions?api-version=${encodeURIComponent(opts.apiVersion || '2024-02-15')}&stream=true`
     : '/v1/chat/completions?stream=true';
   const payload = JSON.stringify(buildRequest(provider.kind, provider.model, messages, provider.temperature, opts.extra));
@@ -139,7 +151,7 @@ function chatStream(provider, messages, opts = {}) {
 
   const req = mod.request({
     hostname: url.hostname, port: url.port || (url.protocol === 'https:' ? 443 : 80),
-    path, method: 'POST',
+    path: reqPath, method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(payload),
@@ -189,4 +201,4 @@ function sanitize(provider) {
   return p;
 }
 
-module.exports = { encryptKey, decryptKey, chatComplete, chatStream, sanitize, buildRequest, normalizeBaseUrl, MAX_OUTPUT };
+module.exports = { encryptKey, decryptKey, chatComplete, chatMessage, chatStream, sanitize, buildRequest, normalizeBaseUrl, MAX_OUTPUT };
