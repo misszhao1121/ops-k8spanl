@@ -135,7 +135,7 @@ var keyMap = map[string]string{
 	"createdAt": "created_at", "updatedAt": "updated_at", "resolvedAt": "resolved_at",
 	"sourceKey": "source_key", "serverId": "server_id", "expectedStatus": "expected_status",
 	"lastChecked": "last_checked", "httpStatus": "http_status", "interval": "check_interval",
-	"autoRefresh": "auto_refresh", "appName": "app_name", "globalThresholds": "global_thresholds",
+	"autoRefresh": "auto_refresh", "autoRefreshEnabled": "auto_refresh_enabled", "appName": "app_name", "globalThresholds": "global_thresholds",
 }
 
 var reverseKey = func() map[string]string {

@@ -26,19 +26,34 @@ guanxing-go/
 | 会话登录（cookie） | `server.js` | `internal/httpapi/auth.go` | ✅ |
 | `/api/health` `/api/session` `/api/login` `/api/logout` | `server.js` | `cmd/server` | ✅ 契约一致 |
 | `/api/state` `/api/dashboard` | `server.js` | `cmd/server` | ✅ 字段名零差异 |
-| `/api/llm/providers` `/api/llm/skills` | `server.js` | `cmd/server` | ✅ |
-| 告警规则增删 | `server.js` | `cmd/server` | ✅（用于验证落库） |
+| `/api/llm/providers` CRUD + 连接测试 | `server.js` | `cmd/server/llmroutes.go` | ✅ 契约一致 |
+| `/api/llm/skills` CRUD + 检索 | `server.js` | `cmd/server/skills.go` | ✅ 契约一致（含 rate/createdAt 字段） |
+| `/api/llm/chat` 问答 | `llm.js` | `internal/llm` | ✅ |
+| `/api/llm/agent` Agent 执行 | `llm-agent.js` | `internal/agent` | ✅ 17 工具 + function calling |
+| `/api/llm/agent/stream` SSE 流式 | （Node 未实现） | `cmd/server/llmroutes.go` | ✅ Go 侧新增 |
+| 技能库检索 / 成功率加权 | `llm-skills.js` | `internal/skills` | ✅ 行为一致 |
+| 告警规则增删 | `server.js` | `cmd/server` | ✅ |
+
+### Go 测试覆盖
+
+```
+internal/llm     7 例：地址归一化、密钥加解密、tool_calls 解析、SSE、Azure 路径、HTTP 错误
+internal/skills 10 例：检索命中、成功率加权、停用过滤、提示渲染、步骤提取、关键词猜测
+internal/agent   9 例：工具定义、危险命令、工具循环、技能注入与统计、越界拦截、LLM 异常
+internal/db      1 例：写入→重开→读回
+```
+
+`go vet ./...` 无告警，`go test ./...` 全绿。
 
 ## 尚未迁移（按优先级）
 
 | 模块 | Node 版规模 | 难度 | 说明 |
 |---|---|---|---|
-| LLM / Agent / 技能库 | `llm.js` 178 + `llm-agent.js` 707 + `llm-skills.js` 154 | 中 | 需 HTTP 客户端 + function calling + SSE |
-| K8S | `k8s-api.js` 1925 + `k8s-client.js` 781 | 高 | 建议改用官方 client-go，避免手写 kubeconfig/TLS |
-| Registry | `registry-api.js` 396 + `registry-client.js` 485 | 中 | 镜像仓库 HTTP API |
-| Helm | `helm-api.js` 192 + `helm.js` 278 | 中 | |
 | SSH 终端/文件 | `ssh-hub.js` 294 + `ssh-channel.js` 48 | 中 | 走系统 ssh/scp，Go 侧调 os/exec |
 | Agent WebSocket | `agent-hub.js` 232 + `agent-ws.js` | 中 | 需保持与 agent/agent.py 的帧协议一致 |
+| Registry | `registry-api.js` 396 + `registry-client.js` 485 | 中 | 镜像仓库 HTTP API |
+| Helm | `helm-api.js` 192 + `helm.js` 278 | 中 | |
+| K8S | `k8s-api.js` 1925 + `k8s-client.js` 781 | 高 | 建议改用官方 client-go，避免手写 kubeconfig/TLS |
 | RBAC / 审计 / 巡检 / 采集 | 合计 ~1500 行 | 中 | |
 | 静态文件服务 | `staticFile` | 低 | 前端资源直接复用现有 public/ 目录 |
 
@@ -76,6 +91,31 @@ Go 版通过 `-dir` 参数指定部署目录（读取该目录的 `.env` 与 `da
 
 Go 的 `log` 输出中文在 Windows 控制台是 GBK，管道里会乱码。
 不影响功能；如需可加 `SetConsoleOutputCP(65001)` 或改用英文日志。
+
+### 7. store 的键名约定：驼峰优先
+
+`store.js` / `internal/store` 写入时用 `row[camel(col)]` 取值。
+`KEYMAP` 中 `createdAt → created_at` 意味着**行对象必须用驼峰键 `createdAt`**，
+否则该列会写成 NULL（曾导致 Node 版技能的 `created_at` 全为 null）。
+
+Go 版 `rowValue()` 兼容驼峰与蛇形两种键名，避免同类问题。
+
+### 8. 技能/大模型接口的时间字段
+
+API 输出统一为**驼峰** `createdAt` / `updatedAt`（与 Node 版 `{...row}` 透传一致），
+数据库列为蛇形 `created_at` / `updated_at`。
+
+### 9. Agent 工具参数缺失的坑
+
+Go 的 `fmt.Sprint(nil)` 得到 `"<nil>"`（不是空串）。
+若直接用作过滤条件（如 `status != "<nil>"`），会导致列表查询全部落空。
+统一用 `argStr()` 读取参数，缺失返回空串。
+
+### 10. 同轮重复工具调用
+
+模型可能对同一工具重复调用（如连续 3 次 `list_servers`）。
+Go 版在单次任务内按「工具名 + 参数」缓存结果，第二次起直接复用，
+既省时间也减少模型上下文膨胀。
 
 ## 切换方案（灰度）
 

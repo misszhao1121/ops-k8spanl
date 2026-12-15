@@ -68,8 +68,13 @@ func main() {
 	llmClient = llm.New(cfg.LLMMasterKey)
 	skillEng = &SkillEngine{}
 
+	// 前端静态资源目录
+	initFrontend(dir)
+	log.Printf("前端资源: %s", frontendDir)
+
 	r := httpapi.NewRouter()
 	registerRoutes(r)
+	registerBusinessRoutes(r)
 	registerLLMRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
@@ -77,7 +82,20 @@ func main() {
 	log.Printf("地址: http://%s", addr)
 	log.Printf("存储: sqlite (%s)", dbPath)
 
-	srv := &http.Server{Addr: addr, Handler: securityHeaders(r)}
+	// 静态资源与 API 分流（与 Node 版一致：/api/ 走路由，其余走静态文件）
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			r.ServeHTTP(w, req)
+			return
+		}
+		if req.Method != http.MethodGet {
+			httpapiFail(w, 405, "Method not allowed")
+			return
+		}
+		StaticHandler(w, req)
+	})
+
+	srv := &http.Server{Addr: addr, Handler: securityHeaders(handler)}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("服务异常退出: %v", err)
 	}

@@ -21,7 +21,7 @@ const KEYMAP = {
   group: 'group_name', templateId: 'template_id', lastSeen: 'last_seen', createdAt: 'created_at',
   updatedAt: 'updated_at', resolvedAt: 'resolved_at', sourceKey: 'source_key', serverId: 'server_id',
   expectedStatus: 'expected_status', lastChecked: 'last_checked', httpStatus: 'http_status',
-  interval: 'check_interval', autoRefresh: 'auto_refresh', appName: 'app_name', globalThresholds: 'global_thresholds'
+  interval: 'check_interval', autoRefresh: 'auto_refresh', autoRefreshEnabled: 'auto_refresh_enabled', appName: 'app_name', globalThresholds: 'global_thresholds'
 };
 const REVERSE = Object.fromEntries(Object.entries(KEYMAP).map(([k, v]) => [v, k]));
 const snake = (k) => KEYMAP[k] || String(k).replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
