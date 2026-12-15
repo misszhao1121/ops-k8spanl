@@ -141,7 +141,7 @@ async function initStorage() {
     }
     if (!db.llm_skills || !db.llm_skills.length) {
       const now = iso();
-      db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, created_at: now, updated_at: now }));
+      db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, createdAt: now, updatedAt: now }));
       log('settings',`自动补录 ${db.llm_skills.length} 个内置运维技能`);
     } else {
       // 归一化历史技能：keywords 曾以 JSON 字符串入库、created_at 缺失，这里统一修正
@@ -149,7 +149,7 @@ async function initStorage() {
       db.llm_skills = db.llm_skills.map((s) => {
         const n = skillNormalize(s);
         const before = JSON.stringify(s.keywords);
-        if (before !== JSON.stringify(n.keywords) || !s.created_at) fixed++;
+        if (before !== JSON.stringify(n.keywords) || !s.createdAt) fixed++;
         return { ...n, id: s.id };
       });
       if (fixed) { log('settings',`修正 ${fixed} 条技能数据（关键词格式/时间字段）`); await store.saveAll(db); await store.queue; }
@@ -166,7 +166,7 @@ async function initStorage() {
   }
   if (!db.llm_skills || !db.llm_skills.length) {
     const now = iso();
-    db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, created_at: now, updated_at: now }));
+    db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, createdAt: now, updatedAt: now }));
   }
   await store.saveAll(db); await store.queue;
   console.log(DEMO ? '[DB] 初始化演示数据集' : '[DB] 初始化正式（空白）数据集');
@@ -214,8 +214,8 @@ function skillNormalize(s) {
     use_count: Number(s.use_count ?? s.useCount) || 0,
     success_count: Number(s.success_count ?? s.successCount) || 0,
     enabled: s.enabled === undefined ? true : !!s.enabled,
-    created_at: s.created_at || s.createdAt || iso(),
-    updated_at: s.updated_at || s.updatedAt || iso()
+    createdAt: s.createdAt || s.created_at || iso(),
+    updatedAt: s.updatedAt || s.updated_at || iso()
   };
 }
 
@@ -247,8 +247,8 @@ const skillEngine = {
       use_count: 0,
       success_count: 0,
       enabled: true,
-      created_at: now,
-      updated_at: now
+      createdAt: now,
+      updatedAt: now
     };
     db.llm_skills.unshift(item);
     log('llm', `新增技能 ${item.name}（${item.keywords.length} 个关键词）`);
@@ -265,7 +265,7 @@ const skillEngine = {
     if (patch.keywords !== undefined) rec.keywords = skillKeywords(patch.keywords);
     if (patch.steps !== undefined) rec.steps = Array.isArray(patch.steps) ? patch.steps.slice(0, 12) : [];
     if (patch.enabled !== undefined) rec.enabled = !!patch.enabled;
-    rec.updated_at = iso();
+    rec.updatedAt = iso();
     log('llm', `更新技能 ${rec.name}`);
     persist();
     return skillNormalize(rec);
@@ -277,7 +277,7 @@ const skillEngine = {
     if (!rec) return null;
     rec.use_count = (Number(rec.use_count) || 0) + 1;
     if (success) rec.success_count = (Number(rec.success_count) || 0) + 1;
-    rec.updated_at = iso();
+    rec.updatedAt = iso();
     persist();
     return skillNormalize(rec);
   },

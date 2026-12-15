@@ -19,6 +19,7 @@ import (
 	"github.com/guanxing/ops/internal/config"
 	"github.com/guanxing/ops/internal/db"
 	"github.com/guanxing/ops/internal/httpapi"
+	"github.com/guanxing/ops/internal/llm"
 	"github.com/guanxing/ops/internal/store"
 )
 
@@ -63,8 +64,13 @@ func main() {
 	auth.AdminPassword = cfg.AdminPassword
 	auth.Verify = verifyUser
 
+	// 大模型客户端与技能引擎
+	llmClient = llm.New(cfg.LLMMasterKey)
+	skillEng = &SkillEngine{}
+
 	r := httpapi.NewRouter()
 	registerRoutes(r)
+	registerLLMRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	log.Printf("观星 Intelligent Ops [Go 版]")
@@ -229,34 +235,7 @@ func registerRoutes(r *httpapi.Router) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	// ---- 大模型接口 ----
-	r.GET("/api/llm/providers", func(c *httpapi.Ctx) (any, error) {
-		out := []map[string]any{}
-		for _, p := range d.LLMProviders {
-			m := map[string]any{}
-			for k, v := range p {
-				if k == "api_key_encrypted" {
-					continue
-				}
-				m[k] = v
-			}
-			out = append(out, m)
-		}
-		return map[string]any{"providers": out}, nil
-	})
-
-	// ---- 技能记忆库 ----
-	r.GET("/api/llm/skills", func(c *httpapi.Ctx) (any, error) {
-		out := []map[string]any{}
-		for _, s := range d.LLMSkills {
-			m := map[string]any{}
-			for k, v := range s {
-				m[k] = v
-			}
-			out = append(out, m)
-		}
-		return map[string]any{"skills": out}, nil
-	})
+	// ---- 大模型接口与技能库由 registerLLMRoutes 提供（llmroutes.go）----
 }
 
 // requireAuth 拦截未登录请求。
@@ -307,7 +286,6 @@ func publicState() map[string]any {
 		"version":      version,
 		"createdAt":    createdAt,
 		"k8sClusters":  clusters,
-		"k8sClusterCount": len(clusters),
 		"meta": map[string]any{
 			"demo":            cfg.DemoMode,
 			"uptimeSeconds":   int(time.Since(startedAt).Seconds()),

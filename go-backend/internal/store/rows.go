@@ -113,7 +113,7 @@ func (s *Store) Upsert(name string, rows []Row) error {
 		for _, r := range rows {
 			vals := make([]any, len(colNames))
 			for i, c := range colNames {
-				vals[i] = valueForCell(kinds[i], r[Camel(c)])
+				vals[i] = valueForCell(kinds[i], rowValue(r, c))
 			}
 			ph := make([]string, len(colNames))
 			for i := range ph {
@@ -171,7 +171,7 @@ func (s *Store) Upsert(name string, rows []Row) error {
 	for _, r := range rows {
 		vals := make([]any, len(colNames))
 		for i, c := range colNames {
-			vals[i] = valueForCell(kinds[i], r[Camel(c)])
+			vals[i] = valueForCell(kinds[i], rowValue(r, c))
 		}
 		pkVal := vals[pkIdx]
 		pkStr := fmt.Sprint(pkVal)
@@ -206,6 +206,17 @@ func (s *Store) Upsert(name string, rows []Row) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// rowValue 从行中取值：优先驼峰键，其次蛇形键（兼容两种命名习惯）。
+func rowValue(r Row, col string) any {
+	if v, ok := r[Camel(col)]; ok {
+		return v
+	}
+	if v, ok := r[col]; ok {
+		return v
+	}
+	return nil
 }
 
 func quoteCols(cols []string) string {
