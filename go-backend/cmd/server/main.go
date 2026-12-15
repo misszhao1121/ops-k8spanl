@@ -78,12 +78,16 @@ func main() {
 	// Agent WebSocket Hub
 	initAgentHub(cfg.DataDir)
 
+	// SSH 通道
+	initSSHHub()
+
 	r := httpapi.NewRouter()
 	registerRoutes(r)
 	registerBusinessRoutes(r)
 	registerPlatformRoutes(r)
 	registerCollectRoutes(r)
 	registerAgentRoutes(r)
+	registerSSHRoutes(r)
 	registerLLMRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
