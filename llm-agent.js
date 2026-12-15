@@ -227,6 +227,60 @@ const TOOLS = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_skills',
+      description: '检索历史沉淀的运维技能（技能记忆库）。任务涉及重复性运维流程时（如磁盘排查、离线排查、告警处置、K8S 发布流程）先检索，命中则直接复用其中的步骤，不必重新摸索。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '要检索的场景描述，通常就是用户问题的关键词' },
+          limit: { type: 'number', description: '返回条数，默认 3' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_skill',
+      description: '把本次成功的运维流程保存为技能，供以后复用。步骤取自本次已执行的工具调用；关键词请用中文或英文的运维术语（如 磁盘、清理、离线、重启），便于下次检索命中。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '技能名称，简洁明确（如「MySQL 慢查询排查」）' },
+          description: { type: 'string', description: '何时使用这个技能' },
+          keywords: { type: 'array', items: { type: 'string' }, description: '检索关键词列表' },
+          steps: { type: 'array', items: { type: 'object' }, description: '步骤列表，形如 [{tool:"agent_exec",args:{command:"df -h"}}]；可省略则自动取本次执行轨迹' }
+        },
+        required: ['name'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_skill',
+      description: '更新已有技能（名称/描述/关键词/步骤/启用状态）。检索到技能但发现步骤需要改进时使用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '技能 ID' },
+          name: { type: 'string', description: '新名称' },
+          description: { type: 'string', description: '新描述' },
+          keywords: { type: 'array', items: { type: 'string' }, description: '新关键词列表' },
+          steps: { type: 'array', items: { type: 'object' }, description: '新步骤列表' },
+          enabled: { type: 'boolean', description: '启用/停用' }
+        },
+        required: ['id'],
+        additionalProperties: false
+      }
+    }
   }
 ];
 
@@ -357,6 +411,13 @@ function buildSystemPrompt(ctx) {
 - 删除资源、 drain 节点、卸载应用等破坏性操作必须得到用户明确指示；接口要求 confirm:true 时照做。
 - 列表类结果可能很长，请用 summary_fields 只取需要的字段。
 
+你拥有「技能记忆库」，这是让你越用越聪明的机制：
+- search_skills：检索历史沉淀的运维流程。遇到重复性运维场景（磁盘清理、离线排查、告警处置、发布流程等）先检索，命中则直接复用其中的步骤，不必重新摸索。
+- save_skill：本次任务成功后，把有效的工具调用序列保存为技能（名称要具体，关键词用运维术语），供以后同类任务复用。
+- update_skill：检索到的技能步骤需要改进时，更新它。
+- 系统的提示里可能已经附带「历史沉淀的运维技能」，那是自动匹配的结果，请优先遵循；若发现不适用，用 update_skill 修正它。
+- 保存技能时不要把一次性的标识（如具体主机名、告警 ID）写进步骤参数，保持可复用。
+
 安全红线：你只能通过提供的工具操作平台，不能要求用户在外部终端执行命令。`;
 }
 
@@ -459,6 +520,54 @@ async function execTool(name, args, ctx) {
       const list = mod ? API_CATALOG.filter((x) => x.module === mod) : API_CATALOG;
       return safe({ total: list.length, modules: [...new Set(API_CATALOG.map((x) => x.module))], apis: list });
     }
+    case 'search_skills': {
+      if (!ctx.skillEngine) return bad('技能库未启用');
+      const matches = ctx.skillEngine.search(String(args.query || ''), Number(args.limit) || 3);
+      return safe({
+        count: matches.length,
+        skills: matches.map((m) => ({
+          id: m.skill.id, name: m.skill.name, description: m.skill.description,
+          keywords: m.skill.keywords, steps: m.skill.steps,
+          score: Math.round(m.score * 100) / 100,
+          use_count: m.skill.use_count || 0, success_count: m.skill.success_count || 0
+        }))
+      });
+    }
+    case 'save_skill': {
+      if (!ctx.skillEngine) return bad('技能库未启用');
+      const name = String(args.name || '').trim();
+      if (!name) return bad('技能名称不能为空');
+      const steps = Array.isArray(args.steps) && args.steps.length ? args.steps : ctx.skillEngine.extractSteps(ctx.currentSteps || []);
+      if (!steps.length) return bad('没有可保存的步骤（本次任务没有成功的工具调用）');
+      const keywords = Array.isArray(args.keywords) && args.keywords.length
+        ? args.keywords.map((k) => String(k).trim()).filter(Boolean)
+        : ctx.skillEngine.guessKeywords(ctx.currentQuestion || '');
+      try {
+        const rec = await ctx.skillEngine.save({
+          name,
+          description: String(args.description || '').trim() || name,
+          keywords,
+          steps
+        });
+        return safe({ id: rec.id, name: rec.name, keywords: rec.keywords, steps: rec.steps, saved: true });
+      } catch (e) { return bad(`保存技能失败：${e.message}`); }
+    }
+    case 'update_skill': {
+      if (!ctx.skillEngine) return bad('技能库未启用');
+      const id = String(args.id || '').trim();
+      if (!id) return bad('缺少技能 ID');
+      const patch = {};
+      if (args.name !== undefined) patch.name = String(args.name).trim();
+      if (args.description !== undefined) patch.description = String(args.description).trim();
+      if (Array.isArray(args.keywords)) patch.keywords = args.keywords.map((k) => String(k).trim()).filter(Boolean);
+      if (Array.isArray(args.steps)) patch.steps = args.steps;
+      if (args.enabled !== undefined) patch.enabled = !!args.enabled;
+      try {
+        const rec = await ctx.skillEngine.update(id, patch);
+        if (!rec) return bad('技能不存在');
+        return safe({ id: rec.id, name: rec.name, keywords: rec.keywords, steps: rec.steps, enabled: rec.enabled !== false });
+      } catch (e) { return bad(`更新技能失败：${e.message}`); }
+    }
     case 'call_api': {
       if (typeof ctx.platformCall !== 'function') return bad('平台 API 调用通道未启用');
       const method = String(args.method || 'GET').toUpperCase();
@@ -502,6 +611,7 @@ async function execTool(name, args, ctx) {
 async function runAgent(opts) {
   const { db, agentHub, sshHub, log, audit, provider, question } = opts;
   const llm = opts.llm || require('./llm.js');
+  const skills = opts.skills || require('./llm-skills.js');
   const startedAt = Date.now();
   const steps = [];
   const ctx = {
@@ -511,7 +621,10 @@ async function runAgent(opts) {
     checkMonitor: opts.checkMonitor || (() => Promise.resolve()),
     createBackup: opts.createBackup || (() => ({ id: '', name: '', createdAt: '' })),
     persist: opts.persist || (() => {}),
-    platformCall: opts.platformCall || null
+    platformCall: opts.platformCall || null,
+    skillEngine: opts.skillEngine || null,
+    currentSteps: steps,
+    currentQuestion: String(question || '')
   };
 
   // 平台上下文摘要
@@ -525,8 +638,15 @@ async function runAgent(opts) {
     agentsOnline: agents.filter((a) => a.online).length
   });
 
+  // 技能检索：命中则把历史经验注入提示（让模型复用已验证的流程）
+  let skillMatches = [];
+  if (ctx.skillEngine) {
+    try { skillMatches = ctx.skillEngine.search(String(question || ''), 3); }
+    catch (e) { log('llm', `技能检索失败：${e.message}`); }
+  }
+
   const messages = [
-    { role: 'system', content: system },
+    { role: 'system', content: system + (skillMatches.length ? skills.renderSkillHints(skillMatches) : '') },
     { role: 'user', content: String(question).trim() }
   ];
 
@@ -586,12 +706,31 @@ async function runAgent(opts) {
 
   // 轮次耗尽或异常：把执行轨迹附在回答里，避免用户看空白
   if (!answer.trim()) {
-    if (finishReason === 'timeout') answer = 'Agent 执行超时（超过 120 秒），已收集到的操作记录见上方步骤。';
+    if (finishReason === 'timeout') answer = 'Agent 执行超时（超过 300 秒），已收集到的操作记录见上方步骤。';
     else if (finishReason === 'error') answer = `Agent 调用大模型失败：${lastError}。已执行的工具操作记录见上方步骤。`;
     else answer = 'Agent 未能给出总结，请查看上方已执行的操作步骤。';
   }
 
-  return { answer, steps, provider: llmSanitize(provider).name, finish_reason: finishReason, error: lastError || null };
+  // 技能统计：命中的技能记一次使用；任务未报错即算成功，累积成功率
+  let skillUsage = [];
+  if (ctx.skillEngine && skillMatches.length) {
+    const success = finishReason !== 'error';
+    try {
+      for (const m of skillMatches) {
+        const rec = await ctx.skillEngine.markUsed(m.skill.id, success);
+        if (rec) skillUsage.push({ id: rec.id, name: rec.name, use_count: rec.use_count, success_count: rec.success_count });
+      }
+      log('llm', `复用技能 ${skillMatches.length} 个（${skillUsage.map((s) => s.name).join('、')}）`);
+    } catch (e) { log('llm', `技能统计失败：${e.message}`); }
+  }
+
+  return {
+    answer, steps,
+    provider: llmSanitize(provider).name,
+    finish_reason: finishReason,
+    error: lastError || null,
+    skills: skillUsage
+  };
 }
 
 /** 带 tools 的 LLM 调用，失败时不带 tools 再试一次（部分网关不支持 function calling） */

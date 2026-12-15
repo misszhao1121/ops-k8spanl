@@ -281,3 +281,9 @@
 .agent-step-ms{color:#9db1c9;font-size:10px}
 @media (max-width:1120px){.ai-layout{grid-template-columns:minmax(0,1fr)}.chat-panel{height:70vh;min-height:480px}}
 @media (max-width:720px){.ai-hero{flex-direction:column;align-items:flex-start}.chat-bubble{max-width:88%}}
+
+/* ==================== 技能记忆库 ==================== */
+.skill-hits{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:#6e88a6;margin-bottom:8px;padding-bottom:7px;border-bottom:1px dashed #e6eef8}
+.skill-hits svg{width:13px;height:13px;color:#f5a520}
+.skill-hit{background:#fff7e8;border:1px solid #ffe0a8;color:#8a5a00;border-radius:12px;padding:2px 9px;font-weight:700}
+.kw-tag{display:inline-block;background:#eef4ff;border:1px solid #dbe7fb;color:#41628f;border-radius:5px;padding:1px 7px;font-size:11px;margin:1px 2px 1px 0;white-space:nowrap}

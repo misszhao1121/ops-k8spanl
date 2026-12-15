@@ -335,3 +335,108 @@ test('TOOLS：包含 call_api 与 platform_api_catalog', () => {
   assert.ok(names.includes('call_api'));
   assert.ok(names.includes('platform_api_catalog'));
 });
+
+/* ---------------- 技能记忆库 ---------------- */
+
+function makeSkillEngine(overrides = {}) {
+  const skills = [
+    { id: 'sk1', name: '磁盘排查', description: '磁盘占用排查', keywords: ['磁盘', '清理'], steps: [{ tool: 'agent_exec', args: { command: 'df -h' } }], use_count: 0, success_count: 0, enabled: true },
+    { id: 'sk2', name: '离线排查', description: '离线主机排查', keywords: ['离线'], steps: [], use_count: 0, success_count: 0, enabled: true }
+  ];
+  const saved = [];
+  const used = [];
+  return {
+    skills, saved, used,
+    search: (q, limit) => require('../llm-skills.js').searchSkills(skills, q, limit),
+    extractSteps: (steps) => require('../llm-skills.js').extractSteps(steps),
+    guessKeywords: (q) => require('../llm-skills.js').guessKeywords(q),
+    save: async (rec) => { const item = { id: 'sk_new', use_count: 0, success_count: 0, enabled: true, ...rec }; saved.push(item); skills.unshift(item); return item; },
+    update: async (id, patch) => { const s = skills.find((x) => x.id === id); if (!s) return null; Object.assign(s, patch); return s; },
+    markUsed: async (id, success) => { const s = skills.find((x) => x.id === id); if (!s) return null; s.use_count++; if (success) s.success_count++; used.push({ id, success }); return s; },
+    ...overrides
+  };
+}
+
+test('Agent：search_skills 检索到历史技能', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const engine = makeSkillEngine();
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    skillEngine: engine,
+    llm: stubForTools([{ name: 'search_skills', args: { query: '磁盘清理' } }], '找到磁盘技能'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '磁盘清理', actor: 'admin', actorName: '管理员'
+  });
+  assert.equal(r.steps[0].tool, 'search_skills');
+  assert.match(String(r.steps[0].result), /磁盘排查/);
+});
+
+test('Agent：save_skill 把执行轨迹沉淀为技能', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const engine = makeSkillEngine();
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    skillEngine: engine,
+    llm: stubForTools([
+      { name: 'agent_exec', args: { agent_id: 'agent-1', command: 'df -h' } },
+      { name: 'save_skill', args: { name: 'MySQL 慢查询排查', keywords: ['mysql', '慢查询'] } }
+    ], '已保存技能'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '排查慢查询', actor: 'admin', actorName: '管理员'
+  });
+  assert.equal(engine.saved.length, 1);
+  assert.equal(engine.saved[0].name, 'MySQL 慢查询排查');
+  assert.deepEqual(engine.saved[0].keywords, ['mysql', '慢查询']);
+  assert.ok(engine.saved[0].steps.length >= 1, '步骤取自本次执行轨迹');
+  assert.equal(engine.saved[0].steps[0].tool, 'agent_exec');
+});
+
+test('Agent：命中技能时自动统计使用与成功率', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const engine = makeSkillEngine();
+  const r = await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    skillEngine: engine,
+    llm: stubForTools([], '已按技能执行'),
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '帮我清理磁盘空间', actor: 'admin', actorName: '管理员'
+  });
+  assert.equal(engine.used.length, 1, '命中技能被记录使用');
+  assert.equal(engine.used[0].id, 'sk1');
+  assert.equal(engine.used[0].success, true, '任务成功计成功');
+  assert.equal(r.skills.length, 1);
+  assert.equal(r.skills[0].use_count, 1);
+});
+
+test('Agent：命中技能时注入提示词', async () => {
+  const db = makeDb();
+  const hubs = makeStubHubs();
+  const engine = makeSkillEngine();
+  let systemPrompt = '';
+  const llmStub = {
+    chatMessage: async (provider, messages) => { systemPrompt = messages[0].content; return { content: '好', tool_calls: null, finish_reason: 'stop' }; }
+  };
+  await runAgent({
+    db: () => db, agentHub: hubs.agentHub, sshHub: hubs.sshHub,
+    log: makeLog(), audit: makeAudit(), persist: () => {},
+    skillEngine: engine,
+    llm: llmStub,
+    provider: { name: 'stub', api_key_encrypted: '', base_url: 'x', model: 'm', temperature: 0.7, timeout_sec: 10 },
+    question: '磁盘空间清理', actor: 'admin', actorName: '管理员'
+  });
+  assert.match(systemPrompt, /历史沉淀的运维技能/, '提示词包含技能段');
+  assert.match(systemPrompt, /磁盘排查/, '提示词包含命中技能名');
+});
+
+test('TOOLS：包含技能相关工具', () => {
+  const names = TOOLS.map((t) => t.function.name);
+  assert.ok(names.includes('search_skills'));
+  assert.ok(names.includes('save_skill'));
+  assert.ok(names.includes('update_skill'));
+});

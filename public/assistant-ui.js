@@ -128,10 +128,14 @@ async function assistantPage() {
 
   const bubbleOf = (m) => {
     const stepsHtml = (m.steps || []).map((s) => `<div class="agent-step${s.error ? ' err' : ''}"><b>${h(s.tool)}</b><span class="agent-step-args">${h(JSON.stringify(s.args))}</span><span class="agent-step-out">${s.error ? '✗ ' + h(s.error) : '✓ ' + h(String(s.result || '').slice(0, 180))}</span><span class="agent-step-ms">${s.ms}ms</span></div>`).join('');
+    const skillHtml = (m.skills || []).length
+      ? `<div class="skill-hits">${I('sparkles')} 复用技能：${m.skills.map((s) => `<span class="skill-hit" title="已使用 ${s.use_count} 次，成功 ${s.success_count} 次">${h(s.name)}</span>`).join('')}</div>`
+      : '';
     const body = m.role === 'user' ? `<div class="chat-text">${h(m.text)}</div>` : `<div class="chat-text md">${mdToHtml(m.text)}</div>`;
     return `<div class="chat-row ${m.role}">
       <div class="chat-avatar">${m.role === 'user' ? '你' : '✦'}</div>
       <div class="chat-bubble ${m.role}">
+        ${skillHtml}
         ${stepsHtml ? `<div class="agent-steps"><div class="agent-steps-title">${I('terminal')} 已执行 ${(m.steps || []).length} 个操作</div>${stepsHtml}</div>` : ''}
         ${body}
       </div>
@@ -223,7 +227,7 @@ async function sendChat(question) {
       const r = await api('/llm/agent', 'POST', { question: q });
       const i = ui.chat.indexOf(placeholder);
       if (i >= 0) ui.chat.splice(i, 1);
-      ui.chat.push({ role: 'bot', text: r.answer, steps: r.steps || [] });
+      ui.chat.push({ role: 'bot', text: r.answer, steps: r.steps || [], skills: r.skills || [] });
       if (r.finish_reason === 'builtin') { ASSISTANT.state.notice = r.answer; ASSISTANT.state.noticeKind = 'warn'; }
       else if (r.finish_reason === 'error') { ASSISTANT.state.notice = `Agent 调用失败：${r.error || '未知错误'}`; ASSISTANT.state.noticeKind = 'error'; }
       else if (r.finish_reason === 'timeout') { ASSISTANT.state.notice = 'Agent 执行超时（超过 300 秒），已展示已完成的操作步骤。'; ASSISTANT.state.noticeKind = 'warn'; }

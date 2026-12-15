@@ -139,6 +139,11 @@ async function initStorage() {
       db.llm_providers = [{ id: 'builtin', name: '观星本地规则', kind: 'builtin', api_key_encrypted: '', base_url: '', model: 'builtin', temperature: 0.7, timeout_sec: 30, is_active: true, created_at: iso() }];
       log('settings','自动补录默认大模型接口（本地规则）');
     }
+    if (!db.llm_skills || !db.llm_skills.length) {
+      const now = iso();
+      db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, created_at: now, updated_at: now }));
+      log('settings',`自动补录 ${db.llm_skills.length} 个内置运维技能`);
+    }
     console.log(`[DB] 已加载数据：服务器 ${db.servers.length}，告警 ${db.alerts.length}，日志 ${db.logs.length}`);
     return;
   }
@@ -148,6 +153,10 @@ async function initStorage() {
   db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings || {});
   if (!db.llm_providers || !db.llm_providers.length) {
     db.llm_providers = [{ id: 'builtin', name: '观星本地规则', kind: 'builtin', api_key_encrypted: '', base_url: '', model: 'builtin', temperature: 0.7, timeout_sec: 30, is_active: true, created_at: iso() }];
+  }
+  if (!db.llm_skills || !db.llm_skills.length) {
+    const now = iso();
+    db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, created_at: now, updated_at: now }));
   }
   await store.saveAll(db); await store.queue;
   console.log(DEMO ? '[DB] 初始化演示数据集' : '[DB] 初始化正式（空白）数据集');
@@ -169,6 +178,83 @@ const sshHub = createSSHHub({ DATA_DIR, db: () => db, env: process.env, log });
 const llm = require('./llm.js');
 // 运维 Agent：大模型工具调用循环（可执行命令、处置告警等）
 const runAgent = require('./llm-agent.js').runAgent;
+// 技能记忆库：让 Agent 复用历史沉淀的运维流程（越用越聪明）
+const skillLib = require('./llm-skills.js');
+
+/** 技能引擎：读写 db.llm_skills，检索/统计复用 llm-skills.js 的纯函数 */
+const skillEngine = {
+  /** 当前全部技能（数据库优先，缺省时用内置模板） */
+  all() {
+    const list = Array.isArray(db.llm_skills) ? db.llm_skills : [];
+    return list.length ? list : skillLib.DEFAULT_SKILLS;
+  },
+  /** 检索命中技能 */
+  search(query, limit = 3) {
+    return skillLib.searchSkills(this.all(), query, limit);
+  },
+  /** 从执行轨迹提取步骤（供模型 save_skill 参考） */
+  extractSteps(steps) { return skillLib.extractSteps(steps); },
+  /** 猜测关键词 */
+  guessKeywords(q) { return skillLib.guessKeywords(q); },
+  /** 新增技能 */
+  async save(rec) {
+    if (!Array.isArray(db.llm_skills)) db.llm_skills = [];
+    const now = iso();
+    const item = {
+      id: makeId('skill'),
+      name: clean(rec.name, 120) || '未命名技能',
+      description: clean(rec.description, 500) || '',
+      keywords: Array.isArray(rec.keywords) ? rec.keywords.map((k) => clean(k, 40)).filter(Boolean) : [],
+      steps: Array.isArray(rec.steps) ? rec.steps.slice(0, 12) : [],
+      use_count: 0,
+      success_count: 0,
+      enabled: true,
+      created_at: now,
+      updated_at: now
+    };
+    db.llm_skills.unshift(item);
+    log('llm', `新增技能 ${item.name}（${item.keywords.length} 个关键词）`);
+    persist();
+    return item;
+  },
+  /** 更新技能 */
+  async update(id, patch) {
+    if (!Array.isArray(db.llm_skills)) db.llm_skills = [];
+    const rec = db.llm_skills.find((s) => s.id === id);
+    if (!rec) return null;
+    if (patch.name !== undefined) rec.name = clean(patch.name, 120) || rec.name;
+    if (patch.description !== undefined) rec.description = clean(patch.description, 500);
+    if (patch.keywords !== undefined) rec.keywords = patch.keywords.map((k) => clean(k, 40)).filter(Boolean);
+    if (patch.steps !== undefined) rec.steps = patch.steps.slice(0, 12);
+    if (patch.enabled !== undefined) rec.enabled = !!patch.enabled;
+    rec.updated_at = iso();
+    log('llm', `更新技能 ${rec.name}`);
+    persist();
+    return rec;
+  },
+  /** 标记使用：成功则 success_count +1 */
+  async markUsed(id, success) {
+    if (!Array.isArray(db.llm_skills)) db.llm_skills = [];
+    const rec = db.llm_skills.find((s) => s.id === id);
+    if (!rec) return null;
+    rec.use_count = (Number(rec.use_count) || 0) + 1;
+    if (success) rec.success_count = (Number(rec.success_count) || 0) + 1;
+    rec.updated_at = iso();
+    persist();
+    return rec;
+  },
+  /** 删除技能 */
+  async remove(id) {
+    if (!Array.isArray(db.llm_skills)) db.llm_skills = [];
+    const i = db.llm_skills.findIndex((s) => s.id === id);
+    if (i < 0) return false;
+    const name = db.llm_skills[i].name;
+    db.llm_skills.splice(i, 1);
+    log('llm', `删除技能 ${name}`);
+    persist();
+    return true;
+  }
+};
 const k8s = createK8sRouter({
   audit, getDb: () => db, persist, log, DATA_DIR, env: process.env });
 const registry = createRegistryRouter({ DATA_DIR, env: process.env, log, requireAuth, send, fail, readBody: body, bodyBuffer });
@@ -584,6 +670,44 @@ async function handleRequest(req,res) {
       if(!requirePerm(req,res,'platform:settings'))return;
       return send(res,200,{providers:(db.llm_providers||[]).map(llm.sanitize)});
     }
+    /* ---------------- 技能记忆库 ---------------- */
+    if(req.method==='GET'&&p==='/api/llm/skills'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const list=skillEngine.all().map((s)=>({...s,rate:(Number(s.use_count)||0)>0?Math.round((Number(s.success_count)||0)/(Number(s.use_count)||1)*100):null}));
+      return send(res,200,{skills:list});
+    }
+    if(req.method==='POST'&&p==='/api/llm/skills'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const o=await body(req);
+      if(!clean(o.name))return fail(res,400,'技能名称必填');
+      const steps=Array.isArray(o.steps)?o.steps:(skillLib.extractSteps(Array.isArray(o.steps)?o.steps:[]));
+      const rec=await skillEngine.save({
+        name:o.name, description:o.description,
+        keywords:Array.isArray(o.keywords)?o.keywords:String(o.keywords||'').split(/[,，;；\s]+/),
+        steps
+      });
+      return send(res,201,rec);
+    }
+    if(req.method==='PATCH'&&/^\/api\/llm\/skills\/\w+$/.test(p)){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const o=await body(req);
+      const rec=await skillEngine.update(p.split('/').pop(),o);
+      if(!rec)return fail(res,404,'技能不存在');
+      return send(res,200,rec);
+    }
+    if(req.method==='DELETE'&&/^\/api\/llm\/skills\/\w+$/.test(p)){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const ok=await skillEngine.remove(p.split('/').pop());
+      if(!ok)return fail(res,404,'技能不存在');
+      return send(res,200,{ok:true});
+    }
+    /* 技能检索（供前端预览匹配效果） */
+    if(req.method==='GET'&&p==='/api/llm/skills/search'){
+      if(!requirePerm(req,res,'platform:settings'))return;
+      const q=new URL(req.url,'http://x').searchParams.get('q')||'';
+      const matches=skillEngine.search(q,Math.min(10,Number(new URL(req.url,'http://x').searchParams.get('limit'))||5));
+      return send(res,200,{query:q,matches:matches.map((m)=>({...m.skill,score:Math.round(m.score*100)/100}))});
+    }
     if(req.method==='POST'&&p==='/api/llm/providers'){
       if(!requirePerm(req,res,'platform:settings'))return;
       const o=await body(req);
@@ -688,7 +812,9 @@ async function handleRequest(req,res) {
           question:q,
           actor:user?user.username:'admin', actorName:user?user.displayName||user.username:'管理员',
           // 进程内调用平台 API：透传当前用户的会话 cookie，鉴权/权限/审计与浏览器请求完全一致
-          platformCall:({method,path,body})=>platformCall({method,path,body,cookieHeader:req.headers.cookie})
+          platformCall:({method,path,body})=>platformCall({method,path,body,cookieHeader:req.headers.cookie}),
+          // 技能记忆库：检索历史沉淀流程 → 提示模型复用 → 统计成功率
+          skillEngine
         });
         log('llm',`Agent 任务完成（${r.steps.length} 次工具调用，finish=${r.finish_reason}）`);
         return send(res,200,r);
