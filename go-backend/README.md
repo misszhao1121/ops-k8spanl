@@ -24,15 +24,22 @@ guanxing-go/
 | SQLite 建表 + 列迁移 | `store.js` | `internal/store` | ✅ 表结构完全一致 |
 | 整库加载 / 保存 | `store.load/saveAll` | `internal/db` | ✅ 共用同一个 guanxing.db，零数据迁移 |
 | 会话登录（cookie） | `server.js` | `internal/httpapi/auth.go` | ✅ |
+| 静态文件服务 | `staticFile` | `cmd/server/static.go` | ✅ 目录穿越防护 |
 | `/api/health` `/api/session` `/api/login` `/api/logout` | `server.js` | `cmd/server` | ✅ 契约一致 |
 | `/api/state` `/api/dashboard` | `server.js` | `cmd/server` | ✅ 字段名零差异 |
-| `/api/llm/providers` CRUD + 连接测试 | `server.js` | `cmd/server/llmroutes.go` | ✅ 契约一致 |
-| `/api/llm/skills` CRUD + 检索 | `server.js` | `cmd/server/skills.go` | ✅ 契约一致（含 rate/createdAt 字段） |
+| 服务器/监控/告警/规则/模板/巡检/备份/设置 | `server.js` | `cmd/server/business.go` | ✅ |
+| 大模型接口 CRUD + 连接测试 | `server.js` | `cmd/server/llmroutes.go` | ✅ |
+| 技能库 CRUD + 检索 | `server.js` | `cmd/server/skills.go` | ✅ |
 | `/api/llm/chat` 问答 | `llm.js` | `internal/llm` | ✅ |
 | `/api/llm/agent` Agent 执行 | `llm-agent.js` | `internal/agent` | ✅ 17 工具 + function calling |
 | `/api/llm/agent/stream` SSE 流式 | （Node 未实现） | `cmd/server/llmroutes.go` | ✅ Go 侧新增 |
-| 技能库检索 / 成功率加权 | `llm-skills.js` | `internal/skills` | ✅ 行为一致 |
-| 告警规则增删 | `server.js` | `cmd/server` | ✅ |
+| RBAC 用户/角色/项目/权限 | `rbac.js` | `internal/rbac` | ✅ scrypt 参数与 Node 一致，可互验 |
+| 审计日志 + 变更审批 | `audit.js` | `internal/audit` | ✅ |
+| Agent 节点管理 + WebSocket | `agent-hub.js` `agent-ws.js` | `internal/agentws` | ✅ 协议一致（gx-agent.v1） |
+| 采集数据源 / SSH 私钥 | `collector.js` | `cmd/server/platform.go` | ✅ |
+| SSH 终端与文件管理 | `ssh-hub.js` | `internal/sshhub` | ✅ 复用系统 ssh/scp |
+
+**前端调用的 19 个核心 API 全部 200**，浏览器渲染验证通过（见下方「验证」）。
 
 ### Go 测试覆盖
 
@@ -40,22 +47,22 @@ guanxing-go/
 internal/llm     7 例：地址归一化、密钥加解密、tool_calls 解析、SSE、Azure 路径、HTTP 错误
 internal/skills 10 例：检索命中、成功率加权、停用过滤、提示渲染、步骤提取、关键词猜测
 internal/agent   9 例：工具定义、危险命令、工具循环、技能注入与统计、越界拦截、LLM 异常
+internal/rbac    6 例：权限匹配、内置角色、有效权限、密码加解密、项目范围、持久化
+internal/audit   5 例：记录与过滤、统计、导出、变更单生命周期
 internal/db      1 例：写入→重开→读回
 ```
 
-`go vet ./...` 无告警，`go test ./...` 全绿。
+`go vet ./...` 无告警，`go test ./...` 全绿（38 例）。
 
 ## 尚未迁移（按优先级）
 
 | 模块 | Node 版规模 | 难度 | 说明 |
 |---|---|---|---|
-| SSH 终端/文件 | `ssh-hub.js` 294 + `ssh-channel.js` 48 | 中 | 走系统 ssh/scp，Go 侧调 os/exec |
-| Agent WebSocket | `agent-hub.js` 232 + `agent-ws.js` | 中 | 需保持与 agent/agent.py 的帧协议一致 |
 | Registry | `registry-api.js` 396 + `registry-client.js` 485 | 中 | 镜像仓库 HTTP API |
 | Helm | `helm-api.js` 192 + `helm.js` 278 | 中 | |
 | K8S | `k8s-api.js` 1925 + `k8s-client.js` 781 | 高 | 建议改用官方 client-go，避免手写 kubeconfig/TLS |
-| RBAC / 审计 / 巡检 / 采集 | 合计 ~1500 行 | 中 | |
-| 静态文件服务 | `staticFile` | 低 | 前端资源直接复用现有 public/ 目录 |
+| 采集执行器 | `collector.js` 354 + `collector-runner.js` 171 | 中 | SSH/Grafana/Zabbix 实际拉数 |
+| 诊断增强 | `diagnostics.js` 187 | 低 | |
 
 ## 关键结论（踩过的坑）
 
@@ -119,7 +126,7 @@ Go 版在单次任务内按「工具名 + 参数」缓存结果，第二次起�
 
 ## 切换方案（灰度）
 
-1. Go 版补齐剩余模块，全部 API 用契约测试对齐
+1. Go 版补齐剩余模块（Registry / Helm / K8S / 采集执行器），全部 API 用契约测试对齐
 2. Node 与 Go 用**同一套 API 契约用例**双跑，逐字段比对
 3. 停 Node → 起 Go（独占数据库）→ 前端零改动验证 43 个页面
 4. 保留 Node 版可执行文件，一行命令回退：
@@ -130,23 +137,42 @@ Get-NetTCPConnection -LocalPort 3000 -State Listen | % { Stop-Process -Id $_.Own
 cd E:\industai\guanxing-intelligent-ops; node server.js
 ```
 
+## 验证（已完成）
+
+| 项目 | 结果 |
+|---|---|
+| 前端核心 API | 19/19 全部 200 |
+| Node↔Go 契约对比 | 8 个 API 顶层字段 + skills[]/providers[] 元素字段 + 巡检 findings 结构 + 4 个静态资源，全部一致 |
+| 浏览器实测 | headless Chrome 登录后 16 个 API 全 200、无 JS 错误 |
+| 页面渲染 | Go 版主界面完整渲染（侧边栏/统计卡片/图表/表格/日志流），DOM 含 54 个导航项 |
+| 真实大模型 | 连接测试 OK、/api/llm/chat 正常、/api/llm/agent 完成多次工具调用并输出 Markdown |
+| Go 单测 | 38 例全绿，`go vet` 无告警 |
+
+### 启动方式
+
+```powershell
+# 生产（当前：Node 版）
+cd E:\industai\guanxing-intelligent-ops; node server.js
+
+# Go 版（并行验证，端口 3100）
+cd E:\industai\guanxing-intelligent-ops
+$env:PORT = "3100"
+.\guanxing-go.exe -dir E:\industai\guanxing-intelligent-ops
+```
+
 ## 构建与运行
 
 ```powershell
 cd E:\industai\worker_space\guanxing-go
 go build -o bin\guanxing-go.exe .\cmd\server
 go test ./...
-
-# 以部署目录的配置启动（换端口并行验证）
-$env:PORT="3100"
-.\bin\guanxing-go.exe -dir E:\industai\guanxing-intelligent-ops
 ```
 
 ## 依赖
 
 - `modernc.org/sqlite` — 纯 Go SQLite（无需 CGO，适配当前 GOARCH=386 环境）
-- `golang.org/x/crypto` — 密码哈希等
-- `gopkg.in/yaml.v3` — kubeconfig 解析（K8S 阶段使用）
+- `golang.org/x/crypto` — scrypt 密码哈希
+- `github.com/gorilla/websocket` — Agent WebSocket 服务端
 
 > 注：当前 Go 工具链为 `GOARCH=386`（32 位）。部分现代库只出 amd64/arm64，
 > 选依赖时需确认；正式部署建议安装 64 位 Go 并交叉编译 `GOARCH=amd64`。
