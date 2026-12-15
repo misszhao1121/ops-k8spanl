@@ -13,6 +13,16 @@ window.SKILL = SKILL;
 
 const skillApi = (path, method = 'GET', data) => api('/llm/skills' + path, method, data);
 
+/** 关键词归一化：兼容数组 / 逗号分隔字符串 / JSON 字符串（防止脏数据导致渲染崩溃） */
+function skillKeywords(raw) {
+  if (Array.isArray(raw)) return raw.map((k) => String(k).trim()).filter(Boolean);
+  if (typeof raw !== 'string') return [];
+  const t = raw.trim();
+  if (!t) return [];
+  if (t.startsWith('[')) { try { const p = JSON.parse(t); if (Array.isArray(p)) return p.map((k) => String(k).trim()).filter(Boolean); } catch { /* 落回切分 */ } }
+  return t.split(/[,，;；\s]+/).map((k) => k.trim()).filter(Boolean);
+}
+
 async function llmSkillsPage() {
   try {
     const r = await skillApi('');
@@ -21,7 +31,7 @@ async function llmSkillsPage() {
 
   const q = SKILL.state.search.trim().toLowerCase();
   const list = q
-    ? SKILL.state.skills.filter((s) => `${s.name} ${s.description} ${(s.keywords || []).join(' ')}`.toLowerCase().includes(q))
+    ? SKILL.state.skills.filter((s) => `${s.name} ${s.description} ${skillKeywords(s.keywords).join(' ')}`.toLowerCase().includes(q))
     : SKILL.state.skills;
 
   const rows = list.map((s) => {
@@ -29,10 +39,12 @@ async function llmSkillsPage() {
     const ok = Number(s.success_count) || 0;
     const rate = uses > 0 ? Math.round((ok / uses) * 100) : null;
     const rateColor = rate === null ? 'muted' : rate >= 80 ? 'green' : rate >= 50 ? 'amber' : 'red';
+    const kws = skillKeywords(s.keywords);
+    const steps = Array.isArray(s.steps) ? s.steps : [];
     return `<tr>
       <td class="strong">${h(s.name)}<div class="muted" style="font-size:11px;font-weight:400;margin-top:3px">${h(s.description || '')}</div></td>
-      <td>${(s.keywords || []).slice(0, 6).map((k) => `<span class="kw-tag">${h(k)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
-      <td>${(s.steps || []).length}</td>
+      <td>${kws.slice(0, 6).map((k) => `<span class="kw-tag">${h(k)}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
+      <td>${steps.length}</td>
       <td>${uses}</td>
       <td class="${rateColor}">${rate === null ? '未使用' : rate + '%'}</td>
       <td>${s.enabled === false ? '<span class="badge">停用</span>' : '<span class="badge green">启用</span>'}</td>
@@ -62,7 +74,8 @@ async function llmSkillsPage() {
 function skillModal(skill) {
   const isNew = !skill;
   const s = skill || { name: '', description: '', keywords: [], steps: [] };
-  const stepsText = (s.steps || []).map((st) => {
+  const stepsArr = Array.isArray(s.steps) ? s.steps : [];
+  const stepsText = stepsArr.map((st) => {
     const args = st.args && typeof st.args === 'object' ? Object.entries(st.args).map(([k, v]) => `${k}: ${v}`).join(', ') : '';
     return `${st.tool}${args ? ` (${args})` : ''}`;
   }).join('\n');
@@ -71,7 +84,7 @@ function skillModal(skill) {
     <form id="modal-form" class="form-stack">
       <div class="field"><label>技能名称</label><input class="input" name="name" required value="${h(s.name)}" placeholder="例如：MySQL 慢查询排查"/></div>
       <div class="field"><label>适用场景描述</label><textarea class="textarea" name="description" placeholder="什么情况下使用这个技能">${h(s.description || '')}</textarea></div>
-      <div class="field"><label>关键词（逗号分隔，用于检索命中）</label><input class="input" name="keywords" value="${h((s.keywords || []).join(', '))}" placeholder="mysql, 慢查询, 索引"/></div>
+      <div class="field"><label>关键词（逗号分隔，用于检索命中）</label><input class="input" name="keywords" value="${h(skillKeywords(s.keywords).join(', '))}" placeholder="mysql, 慢查询, 索引"/></div>
       <div class="field"><label>步骤（每行一步，格式：工具名 (参数)）</label>
         <textarea class="textarea" name="steps" rows="5" placeholder="agent_exec (command: df -h)&#10;call_api (method: GET, path: /api/state)">${h(stepsText)}</textarea>
         <div class="field-help">仅用于展示与检索；实际执行由 Agent 依据场景决定。</div></div>

@@ -41,7 +41,7 @@ const TABLES = {
   metrics: { cols: ['scope', 'time', 'cpu:num', 'memory:num', 'disk:num'], noId: true, order: 'seq' },
   app_meta: { cols: ['key:pk', 'value'], pk: 'key' },
   llm_providers: { cols: ['id:pk', 'name', 'kind', 'api_key_encrypted', 'base_url', 'model', 'temperature:num', 'timeout_sec:num', 'is_active:bool', 'created_at'], pk: 'id', order: 'created_at DESC' },
-  llm_skills: { cols: ['id:pk', 'name', 'description', 'keywords', 'steps:json', 'use_count:num', 'success_count:num', 'enabled:bool', 'created_at', 'updated_at'], pk: 'id', order: 'updated_at DESC' }
+  llm_skills: { cols: ['id:pk', 'name', 'description', 'keywords:json', 'steps:json', 'use_count:num', 'success_count:num', 'enabled:bool', 'created_at', 'updated_at'], pk: 'id', order: 'updated_at DESC' }
 };
 
 const DEFAULT_LLM_PROVIDERS = [

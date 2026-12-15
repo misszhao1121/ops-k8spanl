@@ -50,11 +50,20 @@ const DEFAULT_SKILLS = [
   }
 ];
 
-/** 归一化关键词列表 */
+/** 归一化关键词列表：兼容数组 / 逗号分隔字符串 / JSON 字符串 */
 function keywordsOf(skill) {
   const raw = skill.keywords;
   if (Array.isArray(raw)) return raw.map((s) => String(s).toLowerCase().trim()).filter(Boolean);
-  return String(raw || '').split(/[,，;；\s]+/).map((s) => s.toLowerCase().trim()).filter(Boolean);
+  if (typeof raw !== 'string') return [];
+  const t = raw.trim();
+  if (!t) return [];
+  if (t.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(t);
+      if (Array.isArray(parsed)) return parsed.map((s) => String(s).toLowerCase().trim()).filter(Boolean);
+    } catch { /* 落回逗号切分 */ }
+  }
+  return t.split(/[,，;；\s]+/).map((s) => s.toLowerCase().trim()).filter(Boolean);
 }
 
 /**

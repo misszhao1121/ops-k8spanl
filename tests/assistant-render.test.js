@@ -107,3 +107,26 @@ test('Agent 步骤卡片渲染在消息里', async () => {
   assert.match(html, /已执行 1 个操作/, '步骤标题');
   assert.match(html, /class="agent-step-ms"/, '耗时');
 });
+
+test('技能库页面渲染：关键词为脏数据时不崩溃', async () => {
+  // 在同一 context 里追加加载 skill-ui.js（复用已 contextify 的 sandbox）
+  for (const f of ['public/llm-ui.js', 'public/skill-ui.js']) {
+    try { vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f }); }
+    catch (e) { console.error('LOAD FAIL', f, '->', e.message); process.exit(1); }
+  }
+  // 注入三类脏数据：JSON 字符串 / 逗号串 / 正常数组
+  vm.runInContext(`
+    SKILL.state.skills = [
+      { id:'s1', name:'脏数据A', description:'d', keywords:'["a","b"]', steps:[{tool:'x',args:{}}], use_count:1, success_count:1, enabled:true },
+      { id:'s2', name:'脏数据B', description:'d', keywords:'a,b,c', steps:[], use_count:0, success_count:0, enabled:true },
+      { id:'s3', name:'正常', description:'d', keywords:['x'], steps:[], use_count:2, success_count:1, enabled:false }
+    ];
+    api = async (path) => ({ skills: SKILL.state.skills });
+  `, sandbox);
+  const html = await vm.runInContext('llmSkillsPage()', sandbox);
+  assert.ok(html.length > 200, '渲染出内容');
+  assert.match(html, /脏数据A/);
+  assert.match(html, /kw-tag/, '关键词标签');
+  assert.match(html, /未使用/, '未使用状态');
+  assert.match(html, /50%/, '成功率计算');
+});

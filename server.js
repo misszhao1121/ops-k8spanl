@@ -143,6 +143,16 @@ async function initStorage() {
       const now = iso();
       db.llm_skills = skillLib.DEFAULT_SKILLS.map((s) => ({ ...s, use_count: 0, success_count: 0, enabled: true, created_at: now, updated_at: now }));
       log('settings',`自动补录 ${db.llm_skills.length} 个内置运维技能`);
+    } else {
+      // 归一化历史技能：keywords 曾以 JSON 字符串入库、created_at 缺失，这里统一修正
+      let fixed = 0;
+      db.llm_skills = db.llm_skills.map((s) => {
+        const n = skillNormalize(s);
+        const before = JSON.stringify(s.keywords);
+        if (before !== JSON.stringify(n.keywords) || !s.created_at) fixed++;
+        return { ...n, id: s.id };
+      });
+      if (fixed) { log('settings',`修正 ${fixed} 条技能数据（关键词格式/时间字段）`); await store.saveAll(db); await store.queue; }
     }
     console.log(`[DB] 已加载数据：服务器 ${db.servers.length}，告警 ${db.alerts.length}，日志 ${db.logs.length}`);
     return;
@@ -181,12 +191,40 @@ const runAgent = require('./llm-agent.js').runAgent;
 // 技能记忆库：让 Agent 复用历史沉淀的运维流程（越用越聪明）
 const skillLib = require('./llm-skills.js');
 
+/** 技能关键词归一化：兼容历史脏数据（字符串 / JSON 字符串） */
+function skillKeywords(raw) {
+  if (Array.isArray(raw)) return raw.map((k) => clean(k, 40)).filter(Boolean);
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return [];
+    if (t.startsWith('[')) { try { const p = JSON.parse(t); if (Array.isArray(p)) return p.map((k) => clean(k, 40)).filter(Boolean); } catch { /* 落回逗号切分 */ } }
+    return t.split(/[,，;；\s]+/).map((k) => k.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+/** 技能记录归一化：统一字段命名与类型 */
+function skillNormalize(s) {
+  return {
+    id: s.id,
+    name: String(s.name || ''),
+    description: String(s.description || ''),
+    keywords: skillKeywords(s.keywords),
+    steps: Array.isArray(s.steps) ? s.steps : (typeof s.steps === 'string' ? (() => { try { const p = JSON.parse(s.steps); return Array.isArray(p) ? p : []; } catch { return []; } })() : []),
+    use_count: Number(s.use_count ?? s.useCount) || 0,
+    success_count: Number(s.success_count ?? s.successCount) || 0,
+    enabled: s.enabled === undefined ? true : !!s.enabled,
+    created_at: s.created_at || s.createdAt || iso(),
+    updated_at: s.updated_at || s.updatedAt || iso()
+  };
+}
+
 /** 技能引擎：读写 db.llm_skills，检索/统计复用 llm-skills.js 的纯函数 */
 const skillEngine = {
   /** 当前全部技能（数据库优先，缺省时用内置模板） */
   all() {
-    const list = Array.isArray(db.llm_skills) ? db.llm_skills : [];
-    return list.length ? list : skillLib.DEFAULT_SKILLS;
+    const list = Array.isArray(db.llm_skills) && db.llm_skills.length ? db.llm_skills : skillLib.DEFAULT_SKILLS;
+    return list.map(skillNormalize);
   },
   /** 检索命中技能 */
   search(query, limit = 3) {
@@ -204,7 +242,7 @@ const skillEngine = {
       id: makeId('skill'),
       name: clean(rec.name, 120) || '未命名技能',
       description: clean(rec.description, 500) || '',
-      keywords: Array.isArray(rec.keywords) ? rec.keywords.map((k) => clean(k, 40)).filter(Boolean) : [],
+      keywords: skillKeywords(rec.keywords),
       steps: Array.isArray(rec.steps) ? rec.steps.slice(0, 12) : [],
       use_count: 0,
       success_count: 0,
@@ -224,13 +262,13 @@ const skillEngine = {
     if (!rec) return null;
     if (patch.name !== undefined) rec.name = clean(patch.name, 120) || rec.name;
     if (patch.description !== undefined) rec.description = clean(patch.description, 500);
-    if (patch.keywords !== undefined) rec.keywords = patch.keywords.map((k) => clean(k, 40)).filter(Boolean);
-    if (patch.steps !== undefined) rec.steps = patch.steps.slice(0, 12);
+    if (patch.keywords !== undefined) rec.keywords = skillKeywords(patch.keywords);
+    if (patch.steps !== undefined) rec.steps = Array.isArray(patch.steps) ? patch.steps.slice(0, 12) : [];
     if (patch.enabled !== undefined) rec.enabled = !!patch.enabled;
     rec.updated_at = iso();
     log('llm', `更新技能 ${rec.name}`);
     persist();
-    return rec;
+    return skillNormalize(rec);
   },
   /** 标记使用：成功则 success_count +1 */
   async markUsed(id, success) {
@@ -241,7 +279,7 @@ const skillEngine = {
     if (success) rec.success_count = (Number(rec.success_count) || 0) + 1;
     rec.updated_at = iso();
     persist();
-    return rec;
+    return skillNormalize(rec);
   },
   /** 删除技能 */
   async remove(id) {
@@ -680,10 +718,10 @@ async function handleRequest(req,res) {
       if(!requirePerm(req,res,'platform:settings'))return;
       const o=await body(req);
       if(!clean(o.name))return fail(res,400,'技能名称必填');
-      const steps=Array.isArray(o.steps)?o.steps:(skillLib.extractSteps(Array.isArray(o.steps)?o.steps:[]));
+      const steps=Array.isArray(o.steps)?o.steps.filter((x)=>x&&x.tool):[];
       const rec=await skillEngine.save({
         name:o.name, description:o.description,
-        keywords:Array.isArray(o.keywords)?o.keywords:String(o.keywords||'').split(/[,，;；\s]+/),
+        keywords:skillKeywords(o.keywords),
         steps
       });
       return send(res,201,rec);
