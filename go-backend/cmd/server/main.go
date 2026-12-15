@@ -1,0 +1,395 @@
+// 观星运维平台 · Go 版服务端
+//
+// 目标：与 Node 版（server.js）保持完全一致的 HTTP API 契约与数据结构，
+//       从而前端无需任何改动即可切换到 Go 版。
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/guanxing/ops/internal/config"
+	"github.com/guanxing/ops/internal/db"
+	"github.com/guanxing/ops/internal/httpapi"
+	"github.com/guanxing/ops/internal/store"
+)
+
+var (
+	cfg      *config.Config
+	d        *db.DB
+	auth     *httpapi.Auth
+	startedAt = time.Now()
+)
+
+func main() {
+	dir := resolveDir()
+	loaded, err := config.Load(dir)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+	cfg = loaded
+	if !cfg.DemoMode && len(cfg.AdminPassword) < 12 {
+		log.Fatalf("拒绝启动：正式模式（DEMO_MODE=0）要求设置至少 12 位的 ADMIN_PASSWORD")
+	}
+
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		log.Fatalf("创建数据目录失败: %v", err)
+	}
+	dbPath := filepath.Join(cfg.DataDir, "guanxing.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	d, err = db.New(st)
+	if err != nil {
+		log.Fatalf("加载数据失败: %v", err)
+	}
+	log.Printf("[DB] SQLite: %s", dbPath)
+	log.Printf("[DB] 已加载数据：服务器 %d，告警 %d，日志 %d",
+		len(d.Servers), len(d.Alerts), len(d.Logs))
+
+	auth = httpapi.NewAuth()
+	auth.Demo = cfg.DemoMode
+	auth.AdminPassword = cfg.AdminPassword
+	auth.Verify = verifyUser
+
+	r := httpapi.NewRouter()
+	registerRoutes(r)
+
+	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	log.Printf("观星 Intelligent Ops [Go 版]")
+	log.Printf("地址: http://%s", addr)
+	log.Printf("存储: sqlite (%s)", dbPath)
+
+	srv := &http.Server{Addr: addr, Handler: securityHeaders(r)}
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("服务异常退出: %v", err)
+	}
+}
+
+// securityHeaders 与 Node 版一致的安全响应头。
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, req)
+	})
+}
+
+// resolveDir 确定部署目录（存放 .env / data 的位置）。
+//
+// 优先级：命令行 -dir > 环境变量 GUANXING_DIR > 当前工作目录。
+// 部署时建议把可执行文件放在部署目录内，或用 -dir 指定。
+func resolveDir() string {
+	for i, arg := range os.Args {
+		if arg == "-dir" && i+1 < len(os.Args) {
+			return os.Args[i+1]
+		}
+		if strings.HasPrefix(arg, "-dir=") {
+			return strings.TrimPrefix(arg, "-dir=")
+		}
+	}
+	if d := os.Getenv("GUANXING_DIR"); d != "" {
+		return d
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return wd
+}
+
+// verifyUser 由 RBAC 存储校验账号（当前实现仅内置管理员，RBAC 用户后续补齐）。
+func verifyUser(username, password string) *httpapi.User {
+	// 暂只支持内置管理员（用户名留空时走 AdminPassword 分支）
+	return nil
+}
+
+// makeID 生成业务 ID（与 Node 版 makeId 前缀风格一致）。
+func makeID(prefix string) string {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		return prefix + "_" + fmt.Sprint(time.Now().UnixNano())
+	}
+	return prefix + "_" + hex.EncodeToString(b)
+}
+
+// registerRoutes 注册全部 API。
+func registerRoutes(r *httpapi.Router) {
+	// ---- 健康与登录 ----
+	r.GET("/api/health", func(c *httpapi.Ctx) (any, error) {
+		return map[string]any{
+			"ok":             true,
+			"time":           db.NowISO(),
+			"uptimeSeconds": int(time.Since(startedAt).Seconds()),
+		}, nil
+	})
+	r.GET("/api/session", func(c *httpapi.Ctx) (any, error) {
+		u := auth.CurrentUser(c.Request)
+		return map[string]any{
+			"authenticated": auth.Authorized(c.Request),
+			"demo":          cfg.DemoMode,
+			"user":          u,
+		}, nil
+	})
+	r.POST("/api/login", func(c *httpapi.Ctx) (any, error) {
+		body, err := httpapi.ReadJSON(c.Request)
+		if err != nil {
+			return nil, httpapi.Errf(400, "JSON 格式错误")
+		}
+		username := strings.ToLower(httpapi.Trim(body["username"], 60))
+		password := httpapi.Trim(body["password"], 200)
+		token, user, err := auth.Login(username, password)
+		if err != nil {
+			return nil, err
+		}
+		if token != "" {
+			httpapi.SetSessionCookie(c.Writer, token, cfg.Get("COOKIE_SECURE") == "1", int(auth.SessionTTL.Seconds()))
+		}
+		return map[string]any{"ok": true, "user": user}, nil
+	})
+	r.POST("/api/logout", func(c *httpapi.Ctx) (any, error) {
+		auth.Logout(httpapi.Cookie(c.Request, "gx_session"))
+		httpapi.SetSessionCookie(c.Writer, "", cfg.Get("COOKIE_SECURE") == "1", 0)
+		return map[string]any{"ok": true}, nil
+	})
+
+	// ---- 以下接口需要登录 ----
+	r.Use(requireAuth)
+
+	r.GET("/api/state", func(c *httpapi.Ctx) (any, error) {
+		return publicState(), nil
+	})
+	r.GET("/api/dashboard", func(c *httpapi.Ctx) (any, error) {
+		return dashboard(), nil
+	})
+
+	// ---- 告警规则（写操作，用于验证双版本共享数据库）----
+	r.POST("/api/rules", func(c *httpapi.Ctx) (any, error) {
+		body, err := httpapi.ReadJSON(c.Request)
+		if err != nil {
+			return nil, httpapi.Errf(400, "JSON 格式错误")
+		}
+		rec := store.Row{
+			"id":        makeID("rule"),
+			"name":      httpapi.Trim(body["name"], 120),
+			"metric":    httpapi.Trim(body["metric"], 40),
+			"operator":  "gte",
+			"threshold": httpapi.Bounded(body["threshold"], 1, 100, 90),
+			"level":     "warning",
+			"enabled":   true,
+		}
+		if l := httpapi.Trim(body["level"], 20); l == "critical" || l == "warning" {
+			rec["level"] = l
+		}
+		if v, ok := body["enabled"].(bool); ok {
+			rec["enabled"] = v
+		}
+		if rec["name"] == "" {
+			return nil, httpapi.Errf(400, "规则名称必填")
+		}
+		d.Lock()
+		d.Rules = append(d.Rules, rec)
+		d.Unlock()
+		d.Persist()
+		return rec, nil
+	})
+	r.DELETE("/api/rules/:id", func(c *httpapi.Ctx) (any, error) {
+		id := c.Params["id"]
+		d.Lock()
+		out := d.Rules[:0]
+		found := false
+		for _, r := range d.Rules {
+			if fmt.Sprint(r["id"]) == id {
+				found = true
+				continue
+			}
+			out = append(out, r)
+		}
+		d.Rules = out
+		d.Unlock()
+		if !found {
+			return nil, httpapi.Errf(404, "规则不存在")
+		}
+		d.Persist()
+		return map[string]any{"ok": true}, nil
+	})
+
+	// ---- 大模型接口 ----
+	r.GET("/api/llm/providers", func(c *httpapi.Ctx) (any, error) {
+		out := []map[string]any{}
+		for _, p := range d.LLMProviders {
+			m := map[string]any{}
+			for k, v := range p {
+				if k == "api_key_encrypted" {
+					continue
+				}
+				m[k] = v
+			}
+			out = append(out, m)
+		}
+		return map[string]any{"providers": out}, nil
+	})
+
+	// ---- 技能记忆库 ----
+	r.GET("/api/llm/skills", func(c *httpapi.Ctx) (any, error) {
+		out := []map[string]any{}
+		for _, s := range d.LLMSkills {
+			m := map[string]any{}
+			for k, v := range s {
+				m[k] = v
+			}
+			out = append(out, m)
+		}
+		return map[string]any{"skills": out}, nil
+	})
+}
+
+// requireAuth 拦截未登录请求。
+func requireAuth(h httpapi.Handler) httpapi.Handler {
+	return func(c *httpapi.Ctx) (any, error) {
+		if !auth.Authorized(c.Request) {
+			return nil, httpapi.Errf(401, "未登录，请先登录管理后台")
+		}
+		return h(c)
+	}
+}
+
+// publicState 组装 /api/state 响应（字段名与 Node 版一致）。
+func publicState() map[string]any {
+	settings := map[string]any{}
+	for k, v := range d.Settings {
+		if k == "id" {
+			continue
+		}
+		settings[k] = v
+	}
+	metrics := map[string][]db.MetricPoint{}
+	for k, v := range d.Metrics {
+		metrics[k] = v
+	}
+	version := 1
+	if v, ok := d.Meta["version"].(float64); ok {
+		version = int(v)
+	}
+	createdAt := ""
+	if v, ok := d.Meta["createdAt"].(string); ok {
+		createdAt = v
+	}
+	clusters := k8sClusterViews()
+	return map[string]any{
+		"servers":     d.Servers,
+		"alerts":      d.Alerts,
+		"monitors":    d.Monitors,
+		"templates":   d.Templates,
+		"rules":       d.Rules,
+		"inspections": d.Inspections,
+		"backups":     d.Backups,
+		"logs":        d.Logs,
+		"settings":    settings,
+		"metrics":     metrics,
+		"llm_providers": d.LLMProviders,
+		"llm_skills":    d.LLMSkills,
+		"version":      version,
+		"createdAt":    createdAt,
+		"k8sClusters":  clusters,
+		"k8sClusterCount": len(clusters),
+		"meta": map[string]any{
+			"demo":            cfg.DemoMode,
+			"uptimeSeconds":   int(time.Since(startedAt).Seconds()),
+			"agentConfigured": cfg.AgentToken != "",
+			"monitorEnabled":  cfg.MonitorOn,
+			"k8sMutations":    cfg.K8SMutations,
+			"storage":         "sqlite",
+			"serverTime":      db.NowISO(),
+		},
+	}
+}
+
+// k8sClusterViews 读取集群凭据文件并脱敏（与 Node 版 k8s.list() 同源）。
+func k8sClusterViews() []map[string]any {
+	out := []map[string]any{}
+	raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "k8s-clusters.json"))
+	if err != nil {
+		return out
+	}
+	var doc struct {
+		Clusters []map[string]any `json:"clusters"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return out
+	}
+	for _, c := range doc.Clusters {
+		view := map[string]any{}
+		for k, v := range c {
+			switch k {
+			case "kubeconfig", "password", "token", "secret":
+				view[k] = ""
+			default:
+				view[k] = v
+			}
+		}
+		out = append(out, view)
+	}
+	return out
+}
+
+// dashboard 组装 /api/dashboard 响应。
+func dashboard() map[string]any {
+	open := []store.Row{}
+	for _, a := range d.Alerts {
+		if fmt.Sprint(a["status"]) == "open" {
+			open = append(open, a)
+		}
+	}
+	critical, warning, resolved, acknowledged := 0, 0, 0, 0
+	for _, a := range d.Alerts {
+		switch fmt.Sprint(a["status"]) {
+		case "open":
+			if fmt.Sprint(a["level"]) == "critical" {
+				critical++
+			} else {
+				warning++
+			}
+		case "resolved":
+			resolved++
+		case "acknowledged":
+			acknowledged++
+		}
+	}
+	return map[string]any{
+		"serverCount":       len(d.Servers),
+		"online":            0,
+		"offline":           len(d.Servers),
+		"serviceCount":      len(d.Monitors),
+		"serviceEnabled":    0,
+		"serviceHealthy":    0,
+		"openAlerts":        len(open),
+		"criticalAlerts":    critical,
+		"warningAlerts":     warning,
+		"riskCount":         0,
+		"summaryHealth":     100,
+		"lastEvents":        d.Logs,
+		"highLoad":          []store.Row{},
+		"alerts":            open,
+		"inspections":       d.Inspections,
+		"alertDistribution": map[string]any{
+			"critical": critical, "warning": warning,
+			"resolved": resolved, "acknowledged": acknowledged,
+		},
+	}
+}

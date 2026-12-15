@@ -4,3 +4,7 @@ data/*.json
 data/backups/
 *.log
 .DS_Store
+
+# Go 后端构建产物
+go-backend/bin/
+*.exe
