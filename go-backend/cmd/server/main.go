@@ -72,9 +72,18 @@ func main() {
 	initFrontend(dir)
 	log.Printf("前端资源: %s", frontendDir)
 
+	// RBAC 与审计存储
+	initStores(cfg.DataDir)
+
+	// Agent WebSocket Hub
+	initAgentHub(cfg.DataDir)
+
 	r := httpapi.NewRouter()
 	registerRoutes(r)
 	registerBusinessRoutes(r)
+	registerPlatformRoutes(r)
+	registerCollectRoutes(r)
+	registerAgentRoutes(r)
 	registerLLMRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
@@ -96,6 +105,15 @@ func main() {
 	})
 
 	srv := &http.Server{Addr: addr, Handler: securityHeaders(handler)}
+
+	// Agent WebSocket 升级通道（与 Node 版 agent-ws.js 协议一致）
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if agentHub.HandleUpgrade(w, req) {
+			return
+		}
+		handler.ServeHTTP(w, req)
+	})
+
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("服务异常退出: %v", err)
 	}

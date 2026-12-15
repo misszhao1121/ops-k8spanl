@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -14,6 +15,9 @@ type (
 	httpapiRouter = httpapi.Router
 	ctxT          = httpapi.Ctx
 )
+
+// jsonUnmarshal 解析 JSON 字节。
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 
 // readJSON 读取请求体 JSON。
 func readJSON(req *http.Request) (map[string]any, error) {
