@@ -363,7 +363,7 @@ func boolLabel(ok bool, yes, no string) string {
 // registerCollectRoutes 注册采集数据源路由（密钥与数据源独立存储于 collect.json）。
 func registerCollectRoutes(r *httpapiRouter) {
 	r.GET("/api/collect/sources", func(c *ctxT) (any, error) {
-		sources, keys := readCollectStore()
+		sources, _ := readCollectStore()
 		out := []map[string]any{}
 		for _, s := range sources {
 			m := map[string]any{}
@@ -375,11 +375,7 @@ func registerCollectRoutes(r *httpapiRouter) {
 			}
 			out = append(out, m)
 		}
-		keyOut := []map[string]any{}
-		for _, k := range keys {
-			keyOut = append(keyOut, map[string]any{"id": k["id"], "name": k["name"], "createdAt": k["createdAt"]})
-		}
-		return map[string]any{"sources": out, "keys": keyOut}, nil
+		return map[string]any{"sources": out}, nil
 	})
 
 	r.GET("/api/collect/keys", func(c *ctxT) (any, error) {

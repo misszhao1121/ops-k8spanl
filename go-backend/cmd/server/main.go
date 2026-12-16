@@ -81,6 +81,9 @@ func main() {
 	// SSH 通道
 	initSSHHub()
 
+	// 镜像仓库与 Helm 存储
+	initRegistryHelm()
+
 	r := httpapi.NewRouter()
 	registerRoutes(r)
 	registerBusinessRoutes(r)
@@ -88,6 +91,8 @@ func main() {
 	registerCollectRoutes(r)
 	registerAgentRoutes(r)
 	registerSSHRoutes(r)
+	registerRegistryRoutes(r)
+	registerHelmRoutes(r)
 	registerLLMRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
