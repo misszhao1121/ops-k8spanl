@@ -12,54 +12,82 @@ import (
 	"time"
 )
 
-// Store 管理 Helm 仓库与已安装应用（持久化到 helm-store.json）。
+// Store 管理 Helm 仓库与已安装应用。
+//
+// 与 Node 版一致：仓库存 helm-repos.json，应用存 helm-apps.json（两个文件）。
 type Store struct {
-	mu   sync.RWMutex
-	file string
-	// Repos 仓库列表
-	Repos []Repo `json:"repos"`
-	// Apps 已安装应用
-	Apps []App `json:"apps"`
+	mu        sync.RWMutex
+	repoFile  string
+	appFile   string
 }
 
 // NewStore 创建并加载 Helm 存储。
 func NewStore(dataDir string) *Store {
-	s := &Store{file: filepath.Join(dataDir, "helm-store.json")}
-	s.load()
-	return s
+	return &Store{
+		repoFile: filepath.Join(dataDir, "helm-repos.json"),
+		appFile:  filepath.Join(dataDir, "helm-apps.json"),
+	}
 }
 
-func (s *Store) load() {
-	raw, err := os.ReadFile(s.file)
+func (s *Store) loadRepos() []Repo {
+	raw, err := os.ReadFile(s.repoFile)
 	if err != nil {
-		return
+		return []Repo{}
 	}
 	var doc struct {
 		Repos []Repo `json:"repos"`
-		Apps  []App  `json:"apps"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return
+		return []Repo{}
 	}
-	s.Repos = doc.Repos
-	s.Apps = doc.Apps
+	if doc.Repos == nil {
+		return []Repo{}
+	}
+	return doc.Repos
 }
 
-func (s *Store) save() {
-	b, err := json.MarshalIndent(map[string]any{"repos": s.Repos, "apps": s.Apps}, "", "  ")
+func (s *Store) saveRepos(repos []Repo) {
+	b, err := json.MarshalIndent(map[string]any{"repos": repos}, "", "  ")
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(s.file), 0o755)
-	_ = os.WriteFile(s.file, b, 0o600)
+	_ = os.MkdirAll(filepath.Dir(s.repoFile), 0o755)
+	_ = os.WriteFile(s.repoFile, b, 0o600)
+}
+
+func (s *Store) loadApps() []App {
+	raw, err := os.ReadFile(s.appFile)
+	if err != nil {
+		return []App{}
+	}
+	var doc struct {
+		Apps []App `json:"apps"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return []App{}
+	}
+	if doc.Apps == nil {
+		return []App{}
+	}
+	return doc.Apps
+}
+
+func (s *Store) saveApps(apps []App) {
+	b, err := json.MarshalIndent(map[string]any{"apps": apps}, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(s.appFile), 0o755)
+	_ = os.WriteFile(s.appFile, b, 0o600)
 }
 
 // ListRepos 返回仓库列表（不含密码）。
 func (s *Store) ListRepos() []Repo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]Repo, 0, len(s.Repos))
-	for _, r := range s.Repos {
+	repos := s.loadRepos()
+	out := make([]Repo, 0, len(repos))
+	for _, r := range repos {
 		r.Password = ""
 		out = append(out, r)
 	}
@@ -70,10 +98,10 @@ func (s *Store) ListRepos() []Repo {
 func (s *Store) FindRepo(id string) *Repo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for i := range s.Repos {
-		if s.Repos[i].ID == id {
-			r := s.Repos[i]
-			return &r
+	for _, r := range s.loadRepos() {
+		if r.ID == id {
+			c := r
+			return &c
 		}
 	}
 	return nil
@@ -83,15 +111,16 @@ func (s *Store) FindRepo(id string) *Repo {
 func (s *Store) SaveRepo(r Repo) Repo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := range s.Repos {
-		if s.Repos[i].ID == r.ID {
-			s.Repos[i] = r
-			s.save()
+	repos := s.loadRepos()
+	for i := range repos {
+		if repos[i].ID == r.ID {
+			repos[i] = r
+			s.saveRepos(repos)
 			return r
 		}
 	}
-	s.Repos = append(s.Repos, r)
-	s.save()
+	repos = append(repos, r)
+	s.saveRepos(repos)
 	return r
 }
 
@@ -99,7 +128,8 @@ func (s *Store) SaveRepo(r Repo) Repo {
 func (s *Store) AddRepo(name, url, username, password string) (*Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, r := range s.Repos {
+	repos := s.loadRepos()
+	for _, r := range repos {
 		if r.URL == url {
 			return nil, fmt.Errorf("该仓库地址已存在")
 		}
@@ -110,8 +140,8 @@ func (s *Store) AddRepo(name, url, username, password string) (*Repo, error) {
 		ID: "helm_" + hex.EncodeToString(b), Name: name, URL: url,
 		Username: username, Password: password,
 	}
-	s.Repos = append(s.Repos, rec)
-	s.save()
+	repos = append(repos, rec)
+	s.saveRepos(repos)
 	return &rec, nil
 }
 
@@ -119,18 +149,18 @@ func (s *Store) AddRepo(name, url, username, password string) (*Repo, error) {
 func (s *Store) RemoveRepo(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]Repo, 0, len(s.Repos))
+	repos := s.loadRepos()
+	out := make([]Repo, 0, len(repos))
 	found := false
-	for _, r := range s.Repos {
+	for _, r := range repos {
 		if r.ID == id {
 			found = true
 			continue
 		}
 		out = append(out, r)
 	}
-	s.Repos = out
 	if found {
-		s.save()
+		s.saveRepos(out)
 	}
 	return found
 }
@@ -139,8 +169,9 @@ func (s *Store) RemoveRepo(id string) bool {
 func (s *Store) ListApps() []App {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]App, 0, len(s.Apps))
-	out = append(out, s.Apps...)
+	apps := s.loadApps()
+	out := make([]App, 0, len(apps))
+	out = append(out, apps...)
 	return out
 }
 
@@ -148,15 +179,16 @@ func (s *Store) ListApps() []App {
 func (s *Store) SaveApp(a App) App {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := range s.Apps {
-		if s.Apps[i].ID == a.ID {
-			s.Apps[i] = a
-			s.save()
+	apps := s.loadApps()
+	for i := range apps {
+		if apps[i].ID == a.ID {
+			apps[i] = a
+			s.saveApps(apps)
 			return a
 		}
 	}
-	s.Apps = append(s.Apps, a)
-	s.save()
+	apps = append(apps, a)
+	s.saveApps(apps)
 	return a
 }
 
@@ -164,18 +196,18 @@ func (s *Store) SaveApp(a App) App {
 func (s *Store) RemoveApp(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]App, 0, len(s.Apps))
+	apps := s.loadApps()
+	out := make([]App, 0, len(apps))
 	found := false
-	for _, a := range s.Apps {
+	for _, a := range apps {
 		if a.ID == id {
 			found = true
 			continue
 		}
 		out = append(out, a)
 	}
-	s.Apps = out
 	if found {
-		s.save()
+		s.saveApps(out)
 	}
 	return found
 }

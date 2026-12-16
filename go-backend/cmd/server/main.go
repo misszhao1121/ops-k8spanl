@@ -81,6 +81,9 @@ func main() {
 	// SSH 通道
 	initSSHHub()
 
+	// 采集存储
+	initCollector()
+
 	// 镜像仓库与 Helm 存储
 	initRegistryHelm()
 
@@ -88,7 +91,7 @@ func main() {
 	registerRoutes(r)
 	registerBusinessRoutes(r)
 	registerPlatformRoutes(r)
-	registerCollectRoutes(r)
+	registerCollectorRoutes(r)
 	registerAgentRoutes(r)
 	registerSSHRoutes(r)
 	registerRegistryRoutes(r)

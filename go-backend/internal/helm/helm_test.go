@@ -115,8 +115,8 @@ func TestStoreCRUD(t *testing.T) {
 		t.Error("相同地址应报错")
 	}
 	// 列表不含密码
-	s.Repos[0].Password = "secret"
-	if s.ListRepos()[0].Password != "" {
+	recs := s.ListRepos()
+	if len(recs) != 1 || recs[0].Password != "" {
 		t.Error("列表不应返回密码")
 	}
 	// 持久化

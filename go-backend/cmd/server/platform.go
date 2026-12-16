@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -358,89 +357,6 @@ func boolLabel(ok bool, yes, no string) string {
 		return yes
 	}
 	return no
-}
-
-// registerCollectRoutes 注册采集数据源路由（密钥与数据源独立存储于 collect.json）。
-func registerCollectRoutes(r *httpapiRouter) {
-	r.GET("/api/collect/sources", func(c *ctxT) (any, error) {
-		sources, _ := readCollectStore()
-		out := []map[string]any{}
-		for _, s := range sources {
-			m := map[string]any{}
-			for k, v := range s {
-				if k == "password" || k == "token" {
-					continue
-				}
-				m[k] = v
-			}
-			out = append(out, m)
-		}
-		return map[string]any{"sources": out}, nil
-	})
-
-	r.GET("/api/collect/keys", func(c *ctxT) (any, error) {
-		_, keys := readCollectStore()
-		out := []map[string]any{}
-		for _, k := range keys {
-			out = append(out, map[string]any{"id": k["id"], "name": k["name"], "createdAt": k["createdAt"]})
-		}
-		return map[string]any{"keys": out}, nil
-	})
-
-	r.POST("/api/collect/keys", func(c *ctxT) (any, error) {
-		body, err := readJSON(c.Request)
-		if err != nil {
-			return nil, badRequest("JSON 格式错误")
-		}
-		name := trim(body["name"], 120)
-		content := trim(body["content"], 20000)
-		if name == "" || content == "" {
-			return nil, badRequest("密钥名称与内容必填")
-		}
-		sources, keys := readCollectStore()
-		item := map[string]any{
-			"id": makeID("key"), "name": name, "content": content,
-			"createdAt": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		}
-		keys = append(keys, item)
-		writeCollectStore(sources, keys)
-		return map[string]any{"id": item["id"], "name": name, "createdAt": item["createdAt"]}, nil
-	})
-}
-
-// 采集存储文件路径。
-func collectFile() string { return filepath.Join(cfg.DataDir, "collect.json") }
-
-// readCollectStore 读取采集数据源与密钥。
-func readCollectStore() ([]map[string]any, []map[string]any) {
-	raw, err := os.ReadFile(collectFile())
-	if err != nil {
-		return []map[string]any{}, []map[string]any{}
-	}
-	var doc struct {
-		Sources []map[string]any `json:"sources"`
-		Keys    []map[string]any `json:"keys"`
-	}
-	if err := jsonUnmarshal(raw, &doc); err != nil {
-		return []map[string]any{}, []map[string]any{}
-	}
-	if doc.Sources == nil {
-		doc.Sources = []map[string]any{}
-	}
-	if doc.Keys == nil {
-		doc.Keys = []map[string]any{}
-	}
-	return doc.Sources, doc.Keys
-}
-
-// writeCollectStore 写回采集数据源与密钥。
-func writeCollectStore(sources, keys []map[string]any) {
-	b, err := marshalIndent(map[string]any{"sources": sources, "keys": keys})
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(collectFile()), 0o755)
-	_ = os.WriteFile(collectFile(), b, 0o600)
 }
 
 // ensureStoreRowUnused 保留占位（避免未使用告警）。
