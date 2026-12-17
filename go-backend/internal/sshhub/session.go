@@ -3,8 +3,11 @@ package sshhub
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -130,10 +133,59 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 	}
 	defer conn.Close()
 
-	// 构建 ssh 参数（与 Node 版 buildSSHArgs 一致：-T 不开 pty，直接管道）
+	// 等待前端的首个 resize 控制帧（openSSHTerminal 在 ws open 后立即发送
+	// {Cols,Rows}），以网页终端的真实尺寸分配 pty。无 pty 时远端按 80 列
+	// 假想宽度排版，网页终端一行 200+ 列，登录横幅与 ls 输出全部错位散架。
+	cols, rows := 100, 30
+	var pendingInput [][]byte
+waitResize:
+	for time.Now().Before(time.Now().Add(3 * time.Second)) {
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, data, rerr := conn.ReadMessage()
+		if rerr != nil {
+			var netErr net.Error
+			if errors.As(rerr, &netErr) && netErr.Timeout() {
+				continue
+			}
+			return true // 客户端在等待期间断开
+		}
+		if len(data) < 1 {
+			continue
+		}
+		switch data[0] {
+		case chCtrl:
+			var sz struct {
+				Cols int `json:"Cols"`
+				Rows int `json:"Rows"`
+			}
+			if json.Unmarshal(data[1:], &sz) == nil {
+				if sz.Cols >= 10 && sz.Cols <= 500 {
+					cols = sz.Cols
+				}
+				if sz.Rows >= 4 && sz.Rows <= 200 {
+					rows = sz.Rows
+				}
+				break waitResize
+			}
+		case chStdin:
+			if len(data) > 1 {
+				pendingInput = append(pendingInput, data[1:])
+			}
+		}
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	// 构建 ssh 参数：-T 替换为 -tt 强制分配 pty，远端 stty 到真实尺寸后
+	// exec 登录 shell——输出按真实宽度排版，且有命令回显与提示符。
 	args, keyFile := h.buildArgs(cfg)
 	defer h.cleanupKey(keyFile)
-	args = append(args, cfg.User+"@"+cfg.Host)
+	for i, a := range args {
+		if a == "-T" {
+			args[i] = "-tt"
+		}
+	}
+	remoteCmd := fmt.Sprintf("stty rows %d cols %d 2>/dev/null; exec ${SHELL:-/bin/sh} -l", rows, cols)
+	args = append(args, cfg.User+"@"+cfg.Host, remoteCmd)
 
 	cmd := exec.Command("ssh", args...)
 	cmd.Env = append(os.Environ(), "SSH_ASKPASS=", "DISPLAY=:0")
@@ -156,6 +208,10 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 	if err := cmd.Start(); err != nil {
 		sendFrame(conn, chError, []byte(err.Error()))
 		return true
+	}
+	// 补写等待 resize 期间提前到达的输入
+	for _, p := range pendingInput {
+		_, _ = stdin.Write(p)
 	}
 	// 连接已建立
 	sendFrame(conn, chReady, nil)
@@ -214,15 +270,12 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 			switch ch {
 			case chStdin:
 				if len(payload) > 0 {
-					// 前端 Enter 发送 \r（终端惯例），但 ssh -T 无 pty 时远端 bash
-					// 按 LF 分行——孤立的 \r 不会结束命令行，输入会一直挂在缓冲里。
-					// 实测：cmd 管道发 \n 立即执行，发 \r 无输出。把 \r\n → \n、
-					// 孤立 \r → \n 后再写入。
-					normalized := normalizeNewlines(payload)
-					_, _ = stdin.Write(normalized)
+					// pty 模式下按终端惯例原样写入：Enter 的 \r 由远端线路规程
+					// （ICRNL）转成换行，readline 编辑才能正常工作。
+					_, _ = stdin.Write(payload)
 				}
 			case chCtrl:
-				// 控制帧（resize 等）：ssh -T 无 pty，忽略即可
+				// 控制帧（resize 等）：pty 尺寸在连接时已固定，后续 resize 忽略
 			}
 		}
 	}()
@@ -240,34 +293,6 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 		sendFrame(conn, chClose, nil)
 	}
 	return true
-}
-
-// normalizeNewlines 把 \r\n 与孤立 \r 统一成 \n（ssh -T 管道模式的换行规范）。
-func normalizeNewlines(p []byte) []byte {
-	// 快速路径：不含 \r
-	hasCR := false
-	for _, b := range p {
-		if b == '\r' {
-			hasCR = true
-			break
-		}
-	}
-	if !hasCR {
-		return p
-	}
-	out := make([]byte, 0, len(p))
-	for i := 0; i < len(p); i++ {
-		if p[i] == '\r' {
-			// \r\n 跳过 \r 只留 \n；孤立 \r 转成 \n
-			if i+1 < len(p) && p[i+1] == '\n' {
-				continue
-			}
-			out = append(out, '\n')
-			continue
-		}
-		out = append(out, p[i])
-	}
-	return out
 }
 
 // sendFrame 发送一帧（首字节为通道号）。
