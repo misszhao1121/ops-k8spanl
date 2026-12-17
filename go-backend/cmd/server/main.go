@@ -97,6 +97,7 @@ func main() {
 	registerCollectorRoutes(r)
 	registerK8SRoutes(r)
 	registerAgentRoutes(r)
+	registerAgentReportRoutes(r)
 	registerSSHRoutes(r)
 	registerExportRoutes(r)
 	registerRegistryRoutes(r)
@@ -298,8 +299,13 @@ func registerRoutes(r *httpapi.Router) {
 }
 
 // requireAuth 拦截未登录请求。
+// 例外：/api/agent/report 使用 Bearer Token 认证（Agent 上报，无浏览器会话），
+// 由 handler 自己校验 AGENT_TOKEN，因此不能要求 cookie 登录。
 func requireAuth(h httpapi.Handler) httpapi.Handler {
 	return func(c *httpapi.Ctx) (any, error) {
+		if c.Request.URL.Path == "/api/agent/report" {
+			return h(c)
+		}
 		if !auth.Authorized(c.Request) {
 			return nil, httpapi.Errf(401, "未登录，请先登录管理后台")
 		}
