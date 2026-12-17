@@ -37,17 +37,29 @@ type Repo struct {
 
 // App 是已安装的 Helm 应用。
 type App struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Namespace  string `json:"namespace"`
-	Chart      string `json:"chart"`
-	Version    string `json:"version"`
-	RepoID     string `json:"repoId"`
-	ClusterID  string `json:"clusterId"`
-	Values     map[string]any `json:"values"`
-	Status     string `json:"status"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ReleaseName string `json:"releaseName"`
+	ChartName   string `json:"chartName"`
+	ChartVersion string `json:"chartVersion"`
+	Namespace   string `json:"namespace"`
+	Chart       string `json:"chart"`
+	Version     string `json:"version"`
+	RepoID      string `json:"repoId"`
+	RepoName    string `json:"repoName"`
+	ClusterID   string `json:"clusterId"`
+	Values      map[string]any `json:"values"`
+	Manifests   []AppManifest `json:"manifests"`
+	Status      string `json:"status"`
 	InstalledAt string `json:"installedAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// AppManifest 是应用的一条已渲染清单。
+type AppManifest struct {
+	File string `json:"file"`
+	YAML string `json:"yaml"`
 }
 
 // Chart 是一个 Chart 版本条目。

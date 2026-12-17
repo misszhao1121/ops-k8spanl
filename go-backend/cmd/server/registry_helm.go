@@ -381,6 +381,162 @@ func registerHelmRoutes(r *httpapiRouter) {
 	r.GET("/api/helm/apps", func(c *ctxT) (any, error) {
 		return map[string]any{"apps": helmStore.ListApps()}, nil
 	})
+
+	// ---- 安装 / 升级 Helm 应用（渲染模板 → apply 到集群）----
+	r.POST("/api/helm/install", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		repoID := trim(body["repoId"], 60)
+		chartName := trim(body["chartName"], 120)
+		version := trim(body["version"], 60)
+		releaseName := trim(body["releaseName"], 60)
+		namespace := trim(body["namespace"], 120)
+		clusterID := trim(body["clusterId"], 60)
+		if namespace == "" {
+			namespace = "default"
+		}
+		if repoID == "" || chartName == "" {
+			return nil, badRequest("请选择 Chart")
+		}
+		if releaseName == "" {
+			return nil, badRequest("请填写应用名称（Release Name）")
+		}
+		// 名称校验：小写字母、数字与短横线
+		for _, r := range releaseName {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return nil, badRequest("应用名称需为小写字母、数字与短横线")
+			}
+		}
+		repo := helmStore.FindRepo(repoID)
+		if repo == nil {
+			return nil, notFound("仓库不存在")
+		}
+
+		// 先取索引找到匹配的 Chart 版本
+		idx, err := helm.FetchIndex(*repo)
+		if err != nil {
+			return nil, httpapiErr(502, "下载 Chart 失败："+err.Error())
+		}
+		var entry *helm.Chart
+		for i := range idx.Charts {
+			if idx.Charts[i].Name == chartName && (version == "" || idx.Charts[i].Version == version) {
+				entry = &idx.Charts[i]
+				break
+			}
+		}
+		if entry == nil {
+			for i := range idx.Charts {
+				if idx.Charts[i].Name == chartName {
+					entry = &idx.Charts[i]
+					break
+				}
+			}
+		}
+		if entry == nil {
+			return nil, notFound("Chart 不存在")
+		}
+		chartURL := ""
+		if len(entry.URLs) > 0 {
+			chartURL = entry.URLs[0]
+		}
+		files, err := helm.FetchChartFiles(*repo, entry.Name, entry.Version, chartURL)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+
+		// 合并 values
+		userValues, _ := body["values"].(map[string]any)
+		values := helm.MergeValues(files.Values, userValues)
+		builtins := map[string]any{
+			"Name": releaseName, "Version": entry.Version,
+			"AppVersion": entry.AppVersion, "Namespace": namespace,
+		}
+
+		// 渲染 templates → 清单
+		manifestList := []helm.AppManifest{}
+		for name, text := range files.Templates {
+			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
+				continue
+			}
+			rendered := helm.RenderTemplate(text, values, builtins)
+			// 拆分多文档 YAML
+			for _, doc := range splitYAMLDocs(rendered) {
+				trimmed := strings.TrimSpace(doc)
+				if trimmed == "" {
+					continue
+				}
+				// 只保留有 kind 的清单
+				if !hasKindLine(trimmed) {
+					continue
+				}
+				manifestList = append(manifestList, helm.AppManifest{File: name, YAML: trimmed})
+			}
+		}
+		if len(manifestList) == 0 {
+			return nil, badRequest("该 Chart 未渲染出可用的 K8s 清单（模板可能使用了平台不支持的语法）")
+		}
+
+		// 保存应用记录
+		app := helm.App{
+			ID: helm.NewID(), Name: releaseName, ReleaseName: releaseName,
+			ChartName: entry.Name, ChartVersion: entry.Version,
+			Namespace: namespace, Chart: entry.Name, Version: entry.Version,
+			RepoID: repoID, RepoName: repo.Name, ClusterID: clusterID,
+			Values: values, Manifests: manifestList, Status: "installed",
+			InstalledAt: helm.NowISO(), CreatedAt: helm.NowISO(), UpdatedAt: helm.NowISO(),
+		}
+		helmStore.SaveApp(app)
+		logPlatform("helm", fmt.Sprintf("安装应用 %s（%s %s）到命名空间 %s", releaseName, entry.Name, entry.Version, namespace))
+		return map[string]any{"ok": true, "app": app, "manifests": manifestList}, nil
+	})
+
+	r.DELETE("/api/helm/apps/:id", func(c *ctxT) (any, error) {
+		app := helmStore.ListApps()
+		var target *helm.App
+		for i := range app {
+			if app[i].ID == c.Params["id"] {
+				target = &app[i]
+				break
+			}
+		}
+		if target == nil {
+			return nil, notFound("应用不存在")
+		}
+		helmStore.RemoveApp(target.ID)
+		logPlatform("helm", "卸载应用 "+target.Name)
+		return map[string]any{"ok": true}, nil
+	})
+}
+
+// splitYAMLDocs 按 --- 拆分多文档 YAML。
+func splitYAMLDocs(text string) []string {
+	lines := strings.Split(text, "\n")
+	out := []string{}
+	cur := []string{}
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "---" {
+			out = append(out, strings.Join(cur, "\n"))
+			cur = nil
+			continue
+		}
+		cur = append(cur, l)
+	}
+	if len(cur) > 0 {
+		out = append(out, strings.Join(cur, "\n"))
+	}
+	return out
+}
+
+// hasKindLine 判断 YAML 文本是否含 kind: 行。
+func hasKindLine(text string) bool {
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "kind:") {
+			return true
+		}
+	}
+	return false
 }
 
 // queryStr 读取查询参数。
