@@ -225,6 +225,34 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"events": events, "total": len(events), "warnings": warnings}, nil
 	})
 
+	// ---- 关联资源（ConfigMap / Secret / Service / PVC）----
+	r.GET("/api/k8s/clusters/:id/related", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		kind := queryStr(c, "kind")
+		if kind == "" {
+			kind = "deployments"
+		}
+		name := queryStr(c, "name")
+		if name == "" {
+			return nil, badRequest("缺少 name 参数")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		out, err := k8sClient.Related(*rec, kind, ns, name)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
 	// ---- 资源详情（含关联对象与事件）----
 	r.GET("/api/k8s/clusters/:id/describe", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
