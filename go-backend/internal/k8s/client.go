@@ -37,6 +37,10 @@ type Cluster struct {
 	Enabled     bool   `json:"enabled,omitempty"`
 	CreatedAt   string `json:"createdAt"`
 	UpdatedAt   string `json:"updatedAt"`
+	// 连通性探测结果（由 test / 接入时 probe 写回，前端「连接状态」列依赖这三项）
+	LastCheck   any    `json:"lastCheck"`
+	LastError   string `json:"lastError"`
+	LastVersion string `json:"lastVersion"`
 }
 
 // View 是集群的脱敏视图（不返回 kubeconfig 明文）。
@@ -65,7 +69,7 @@ func (c Cluster) View() View {
 	v := View{
 		ID: c.ID, Name: c.Name, Remark: c.Remark, Context: c.Context,
 		Namespace: c.Namespace, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-		LastCheck: nil, LastError: "", LastVersion: "",
+		LastCheck: c.LastCheck, LastError: c.LastError, LastVersion: c.LastVersion,
 		Server: c.Server, Contexts: []any{}, Auth: "", Insecure: false,
 	}
 	if v.Namespace == "" {
@@ -463,6 +467,27 @@ func (m *Client) Test(cluster Cluster) map[string]any {
 	out["version"] = ver
 	out["nodeCount"] = len(nodes.Items)
 	out["namespaceCount"] = len(ns.Items)
+	return out
+}
+
+// Probe 测试集群连通性并把结果写回集群记录（对齐 Node 版 probe()：
+// 更新 lastCheck / lastError / lastVersion 并持久化，供前端「连接状态」列展示）。
+func (m *Client) Probe(store *Store, cluster Cluster) map[string]any {
+	out := m.Test(cluster)
+	cluster.LastCheck = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	if out["healthy"] == true {
+		cluster.LastVersion = fmt.Sprint(out["version"])
+		cluster.LastError = ""
+	} else {
+		cluster.LastError = fmt.Sprint(out["lastError"])
+		if len(cluster.LastError) > 240 {
+			cluster.LastError = cluster.LastError[:240]
+		}
+		cluster.LastVersion = ""
+	}
+	if store != nil {
+		store.Save(cluster)
+	}
 	return out
 }
 

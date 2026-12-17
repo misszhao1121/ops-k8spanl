@@ -101,7 +101,17 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		saved := k8sStore.Save(rec)
 		logPlatform("k8s", "接入集群 "+name)
-		return map[string]any{"ok": true, "cluster": saved.View()}, nil
+		// 接入时立即探测一次并写回连接状态（对齐 Node 版：lastCheck/lastError/lastVersion）
+		probe := k8sClient.Probe(k8sStore, saved)
+		if probe["healthy"] != true {
+			logPlatform("k8s", "接入集群连接失败 "+name+"："+fmt.Sprint(probe["lastError"]))
+		}
+		// 重新读取，确保返回的视图包含刚写入的探测结果
+		latest := k8sStore.Find(saved.ID)
+		if latest == nil {
+			return map[string]any{"ok": true, "cluster": saved.View()}, nil
+		}
+		return map[string]any{"ok": true, "cluster": latest.View()}, nil
 	})
 
 	r.PATCH("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
@@ -150,7 +160,8 @@ func registerK8SRoutes(r *httpapiRouter) {
 		if rec == nil {
 			return nil, notFound("集群不存在")
 		}
-		return k8sClient.Test(*rec), nil
+		// 测试结果写回集群记录（lastCheck / lastError / lastVersion），前端「连接状态」列据此展示
+		return k8sClient.Probe(k8sStore, *rec), nil
 	})
 
 	r.GET("/api/k8s/clusters/:id/kubeconfig", func(c *ctxT) (any, error) {
