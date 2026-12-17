@@ -183,11 +183,27 @@ func registerK8SRoutes(r *httpapiRouter) {
 		if rec == nil {
 			return nil, notFound("集群不存在")
 		}
-		rows, err := k8sClient.Resources(*rec, queryStr(c, "kind"), queryStr(c, "namespace"), queryStr(c, "field"), queryInt(c, "limit", 500))
+		rows, meta, err := k8sClient.Resources(*rec, queryStr(c, "kind"), queryStr(c, "namespace"), queryStr(c, "field"), queryInt(c, "limit", 500))
 		if err != nil {
 			return nil, httpapiErr(502, err.Error())
 		}
-		return map[string]any{"rows": rows, "total": len(rows)}, nil
+		if meta == nil {
+			meta = &k8s.ResourceMeta{}
+		}
+		// 与 Node 版一致：元信息在顶层，与 rows 平级
+		out := map[string]any{
+			"rows": rows, "total": meta.Total,
+			"kind": meta.Kind, "resource": meta.Resource,
+			"group": meta.Group, "version": meta.Version,
+			"namespaced": meta.Namespaced, "verbs": meta.Verbs,
+			"namespace": meta.Namespace,
+			"remaining": meta.Remaining, "continueToken": meta.ContinueToken,
+			"metricsAvailable": meta.MetricsAvailable,
+			"serverTime": meta.ServerTime,
+			"cachedAt":   meta.CachedAt,
+			"stale":       meta.Stale,
+		}
+		return out, nil
 	})
 
 	// ---- 集群事件 ----

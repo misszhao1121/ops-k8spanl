@@ -16,11 +16,29 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// Resources 列出集群资源（按 kind 过滤）。
-func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit int) ([]map[string]any, error) {
+// ResourceMeta 描述一次资源查询的元信息（与 Node 版 resources 顶层字段一致）。
+type ResourceMeta struct {
+	Kind             string   `json:"kind"`
+	Resource         string   `json:"resource"`
+	Group            string   `json:"group"`
+	Version          string   `json:"version"`
+	Namespaced       bool     `json:"namespaced"`
+	Verbs            []string `json:"verbs"`
+	Namespace        string   `json:"namespace"`
+	Total            int      `json:"total"`
+	Remaining        int      `json:"remaining"`
+	ContinueToken    string   `json:"continueToken"`
+	MetricsAvailable bool     `json:"metricsAvailable"`
+	ServerTime       string   `json:"serverTime"`
+	CachedAt         int64    `json:"cachedAt"`
+	Stale            bool     `json:"stale"`
+}
+
+// Resources 列出集群资源（按 kind 过滤），同时返回元信息。
+func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit int) ([]map[string]any, *ResourceMeta, error) {
 	cs, err := m.ClientSet(cluster, cluster.Context)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if limit <= 0 {
 		limit = 500
@@ -46,7 +64,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "pods", "pod":
 		pods, err := cs.CoreV1().Pods(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, p := range pods.Items {
 			out = append(out, podRow(p))
@@ -54,7 +72,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "deployments", "deployment":
 		list, err := cs.AppsV1().Deployments(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, d := range list.Items {
 			out = append(out, workloadRow(d))
@@ -62,7 +80,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "statefulsets", "statefulset":
 		list, err := cs.AppsV1().StatefulSets(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, s := range list.Items {
 			out = append(out, statefulSetRow(s))
@@ -70,7 +88,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "daemonsets", "daemonset":
 		list, err := cs.AppsV1().DaemonSets(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, s := range list.Items {
 			out = append(out, daemonSetRow(s))
@@ -78,7 +96,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "jobs", "job":
 		list, err := cs.BatchV1().Jobs(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, j := range list.Items {
 			out = append(out, jobRow(j))
@@ -86,7 +104,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "cronjobs", "cronjob":
 		list, err := cs.BatchV1().CronJobs(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, j := range list.Items {
 			out = append(out, cronJobRow(j))
@@ -94,7 +112,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "replicasets", "replicaset":
 		list, err := cs.AppsV1().ReplicaSets(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, r := range list.Items {
 			out = append(out, map[string]any{
@@ -112,7 +130,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "services", "service":
 		list, err := cs.CoreV1().Services(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, s := range list.Items {
 			lb := []string{}
@@ -141,7 +159,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "ingresses", "ingress":
 		list, err := cs.NetworkingV1().Ingresses(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, i := range list.Items {
 			hosts := []string{}
@@ -206,7 +224,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "configmaps", "configmap":
 		list, err := cs.CoreV1().ConfigMaps(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, cm := range list.Items {
 			keyNames := []string{}
@@ -236,7 +254,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "secrets", "secret":
 		list, err := cs.CoreV1().Secrets(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, s := range list.Items {
 			keyNames := []string{}
@@ -265,7 +283,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "namespaces", "namespace":
 		list, err := cs.CoreV1().Namespaces().List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, n := range list.Items {
 			out = append(out, map[string]any{
@@ -279,7 +297,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "pvc", "persistentvolumeclaims":
 		list, err := cs.CoreV1().PersistentVolumeClaims(namespace).List(ctx, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, p := range list.Items {
 			reasons := []string{}
@@ -328,7 +346,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "nodes", "node":
 		list, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: int64(limit)})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, n := range list.Items {
 			out = append(out, nodeRow(n))
@@ -336,15 +354,33 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 	case "events", "event":
 		evs, err := m.Events(cluster, namespace, "", limit)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, e := range evs {
 			out = append(out, e)
 		}
 	default:
-		return nil, fmt.Errorf("不支持的资源类型：%s", kind)
+		return nil, nil, fmt.Errorf("不支持的资源类型：%s", kind)
 	}
-	return out, nil
+	meta := &ResourceMeta{
+		Kind: "", Resource: "", Group: "", Version: "", Namespaced: true,
+		Verbs: []string{}, Namespace: namespace, Total: len(out),
+		Remaining: 0, ContinueToken: "", MetricsAvailable: false,
+		ServerTime: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		CachedAt:   time.Now().UnixMilli(), Stale: false,
+	}
+	if info, _, err := m.resolveKind(cluster, kind); err == nil {
+		meta.Kind = info.Kind
+		meta.Resource = info.Resource
+		meta.Group = info.Group
+		meta.Version = info.Version
+		meta.Namespaced = info.Namespaced
+	}
+	// metrics API 可用性（Node 版 summary 也会检测）
+	if cs, err := m.ClientSet(cluster, cluster.Context); err == nil {
+		meta.MetricsAvailable = metricsAvailable(cs)
+	}
+	return out, meta, nil
 }
 
 func podRow(p corev1.Pod) map[string]any {

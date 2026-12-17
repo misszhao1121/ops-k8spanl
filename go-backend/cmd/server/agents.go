@@ -47,7 +47,16 @@ func registerAgentRoutes(r *httpapiRouter) {
 			}
 			pendingOut = append(pendingOut, m)
 		}
-		return map[string]any{"agents": out, "pending": pendingOut}, nil
+		stats := map[string]any{
+			"online": len(online), "total": len(out),
+			"pending": len(pendingOut), "runningTasks": agentHub.Stats()["runningTasks"],
+		}
+		return map[string]any{
+			"agents": out, "pending": pendingOut,
+			"stats": stats,
+			"tokenConfigured": agentHub.TokenConfigured(),
+			"actions": agentActions(),
+		}, nil
 	})
 
 	r.GET("/api/agents/pending", func(c *ctxT) (any, error) {
@@ -214,4 +223,17 @@ func writeAgentStore(agents, pending []map[string]any) {
 // cmdBlocked 判断命令是否命中危险黑名单。
 func cmdBlocked(cmd string) bool {
 	return agent.IsBlocked(cmd)
+}
+
+// agentActions 返回 Agent 支持的任务动作（与 Node 版 actions 一致）。
+func agentActions() map[string]string {
+	return map[string]string{
+		"exec":           "执行命令",
+		"kuboard-list":   "列出 kuboard 资源",
+		"kuboard-get":    "读取 kuboard 资源详情",
+		"kuboard-apply":  "创建/更新 kuboard 资源",
+		"kuboard-delete": "删除 kuboard 资源",
+		"kuboard-logs":   "读取 kuboard 资源日志",
+		"system-info":    "采集系统信息",
+	}
 }

@@ -35,7 +35,9 @@ type User struct {
 	ID           string   `json:"id"`
 	Username     string   `json:"username"`
 	DisplayName  string   `json:"displayName"`
+	Email        string   `json:"email"`
 	Enabled      bool     `json:"enabled"`
+	Builtin      bool     `json:"builtin"`
 	Roles        []string `json:"roles"`
 	PasswordSalt string   `json:"passwordSalt"`
 	PasswordHash string   `json:"passwordHash"`

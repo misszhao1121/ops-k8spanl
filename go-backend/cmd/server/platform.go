@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,6 +23,11 @@ func initStores(dataDir string) {
 
 // registerPlatformRoutes 注册 RBAC / 审计 / 变更审批 / 诊断 / 采集 / SSH 状态路由。
 func registerPlatformRoutes(r *httpapiRouter) {
+	// ---- 平台诊断 ----
+	r.GET("/api/diagnostics", func(c *ctxT) (any, error) {
+		return runDiagnostics(), nil
+	})
+
 	// ---- RBAC 用户 ----
 	r.GET("/api/rbac/users", func(c *ctxT) (any, error) {
 		users := rbacStore.ListUsers()
@@ -31,11 +35,12 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		for _, u := range users {
 			out = append(out, map[string]any{
 				"id": u.ID, "username": u.Username, "displayName": u.DisplayName,
-				"enabled": u.Enabled, "roles": u.Roles, "lastLoginAt": u.LastLoginAt,
+				"email": u.Email, "enabled": u.Enabled, "builtin": u.Builtin,
+				"roles": u.Roles, "lastLoginAt": u.LastLoginAt,
 				"createdAt": u.CreatedAt, "projectGrants": u.ProjectGrants,
 			})
 		}
-		return map[string]any{"users": out}, nil
+		return map[string]any{"users": out, "roles": rbacStore.ListRoles()}, nil
 	})
 
 	r.POST("/api/rbac/users", func(c *ctxT) (any, error) {
@@ -323,28 +328,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 平台健康诊断 ----
-	r.GET("/api/diagnostics", func(c *ctxT) (any, error) {
-		d.Lock()
-		serverCount := len(d.Servers)
-		alertCount := len(d.Alerts)
-		logCount := len(d.Logs)
-		monitors := len(d.Monitors)
-		d.Unlock()
-		return map[string]any{
-			"ok":       true,
-			"uptime":   int(time.Since(startedAt).Seconds()),
-			"storage":  map[string]any{"name": "sqlite", "path": filepath.Join(cfg.DataDir, "guanxing.db")},
-			"counts":   map[string]any{"servers": serverCount, "alerts": alertCount, "logs": logCount, "monitors": monitors},
-			"checks":   []map[string]any{
-				{"name": "数据库连接", "ok": true, "detail": "sqlite 正常"},
-				{"name": "Agent Token", "ok": cfg.AgentToken != "", "detail": boolLabel(cfg.AgentToken != "", "已配置", "未配置")},
-				{"name": "定时拨测", "ok": cfg.MonitorOn, "detail": boolLabel(cfg.MonitorOn, "已启用", "未启用")},
-				{"name": "K8S 写操作", "ok": cfg.K8SMutations, "detail": boolLabel(cfg.K8SMutations, "允许", "只读模式")},
-			},
-			"clusters": []any{},
-			"time":     time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		}, nil
-	})
+	
 
 	// ---- SSH 状态（仅统计，通道能力见 /api/ssh/info）----
 	r.GET("/api/ssh/stats", func(c *ctxT) (any, error) {
