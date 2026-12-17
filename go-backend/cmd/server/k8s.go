@@ -225,6 +225,23 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"events": events, "total": len(events), "warnings": warnings}, nil
 	})
 
+	// ---- 跨资源搜索 ----
+	r.GET("/api/k8s/clusters/:id/search", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		keyword := queryStr(c, "q")
+		if strings.TrimSpace(keyword) == "" {
+			return nil, badRequest("请输入搜索关键字")
+		}
+		out, err := k8sClient.Search(*rec, keyword, queryInt(c, "limit", 300))
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
 	// ---- 关联资源（ConfigMap / Secret / Service / PVC）----
 	r.GET("/api/k8s/clusters/:id/related", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
