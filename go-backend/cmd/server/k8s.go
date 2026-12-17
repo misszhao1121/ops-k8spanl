@@ -271,6 +271,56 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return out, nil
 	})
 
+	// ---- 调试容器（ephemeral containers）----
+	r.POST("/api/k8s/clusters/:id/pods/ephemeral", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "注入调试容器属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		strs := func(v any) []string {
+			out := []string{}
+			if arr, ok := v.([]any); ok {
+				for _, x := range arr {
+					s := trim(x, 200)
+					if s != "" {
+						out = append(out, s)
+					}
+				}
+			}
+			return out
+		}
+		stdin := true
+		if v, ok := body["stdin"].(bool); ok {
+			stdin = v
+		}
+		tty, _ := body["tty"].(bool)
+		out, err := k8sClient.InjectEphemeral(*rec, trim(body["namespace"], 120), trim(body["pod"], 200),
+			trim(body["image"], 200), trim(body["name"], 60), strs(body["command"]), strs(body["target"]), stdin, tty)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("注入调试容器 %v → %v", body["pod"], body["name"]))
+		return out, nil
+	})
+	r.GET("/api/k8s/clusters/:id/pods/ephemeral", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.ListEphemeral(*rec, queryStr(c, "namespace"), queryStr(c, "pod"))
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
 	// ---- 批量标签/注解编辑 ----
 	r.POST("/api/k8s/clusters/:id/batch-meta", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])

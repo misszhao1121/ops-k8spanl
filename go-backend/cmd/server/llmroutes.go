@@ -323,6 +323,51 @@ func registerLLMRoutes(r *httpapiRouter) {
 	})
 
 	// ---- Agent 执行（非流式） ----
+	// ---- 流式问答（SSE，与 Node 版 /llm/chat/stream 一致）----
+	r.POST("/api/llm/chat/stream", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		q := trim(body["question"], 4000)
+		if q == "" {
+			return nil, badRequest("问题不能为空")
+		}
+		w := c.Writer
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(200)
+		flusher, _ := w.(http.Flusher)
+		emit := func(payload map[string]any) {
+			b, _ := json.Marshal(payload)
+			_, _ = fmt.Fprintf(w, "data:%s\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+
+		p := activeProvider()
+		if p.ID == "" || p.Kind == "builtin" {
+			emit(map[string]any{"text": assistantReply(q), "provider": "builtin"})
+			return nil, nil
+		}
+		messages := []llm.Message{
+			{Role: "system", Content: fmt.Sprintf("你是一名运维助手，基于平台数据作答。当前有 %d 台服务器、%d 项服务监控、%d 条待处理告警。回答要简洁、可操作，优先给出具体命令或检查步骤。", len(d.Servers), len(d.Monitors), countOpenAlerts())},
+			{Role: "user", Content: q},
+		}
+		extra, _ := body["extra"].(map[string]any)
+		err = llmClient.Stream(p, messages, extra, "", func(delta string) error {
+			emit(map[string]any{"text": delta, "provider": p.Name})
+			return nil
+		})
+		if err != nil {
+			logPlatform("llm", fmt.Sprintf("流式问答失败：%v", err))
+			emit(map[string]any{"text": "", "error": err.Error(), "provider": "builtin"})
+		}
+		return nil, nil
+	})
+
 	r.POST("/api/llm/agent", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
