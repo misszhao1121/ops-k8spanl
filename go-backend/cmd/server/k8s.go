@@ -418,6 +418,68 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return out, nil
 	})
 
+	// ---- 局部修改对象（PATCH，支持 merge / strategic-merge / json-patch）----
+	r.PATCH("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "该操作会修改集群对象，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		kind := trim(body["kind"], 60)
+		if kind == "" {
+			kind = "pods"
+		}
+		name := trim(body["name"], 200)
+		if name == "" {
+			return nil, badRequest("缺少资源名称")
+		}
+		patch := body["patch"]
+		if patch == nil {
+			patch = body["object"]
+		}
+		if patch == nil {
+			return nil, badRequest("缺少 patch 内容")
+		}
+		ct := trim(body["contentType"], 120)
+		if ct == "" {
+			ct = "application/merge-patch+json"
+		}
+		out, err := k8sClient.PatchObject(*rec, kind, trim(body["namespace"], 120), name,
+			trim(body["subresource"], 60), patch, ct)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("修改 %s %s/%s", kind, trim(body["namespace"], 120), name))
+		return out, nil
+	})
+
+	// ---- 同步 Service（创建或更新，供工作负载编辑器「暴露方式」使用）----
+	r.POST("/api/k8s/clusters/:id/service-sync", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "创建或修改 Service 会影响集群流量，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		out, err := k8sClient.SyncService(*rec, body)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("同步 Service %v（%v）", body["name"], body["mode"]))
+		return out, nil
+	})
+
 	r.DELETE("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
