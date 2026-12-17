@@ -130,6 +130,9 @@ func main() {
 		if handleK8SExecWebSocket(w, req) {
 			return
 		}
+		if sshHub.HandleUpgrade(w, req) {
+			return
+		}
 		handler.ServeHTTP(w, req)
 	})
 

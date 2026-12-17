@@ -23,6 +23,27 @@ func initSSHHub() {
 
 // registerSSHRoutes 注册 SSH 相关路由。
 func registerSSHRoutes(r *httpapiRouter) {
+	// 一次性终端票据（与 Node 版 /api/ssh/ticket 一致）
+	r.POST("/api/ssh/ticket", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		serverID := trim(body["serverId"], 64)
+		if serverID == "" {
+			return nil, badRequest("缺少 serverId")
+		}
+		if sshHub.ReadServerSSH(serverID) == nil {
+			return nil, httpapiErr(403, "该主机未配置 SSH 凭据")
+		}
+		userID := "admin"
+		if u := auth.CurrentUser(c.Request); u != nil {
+			userID = u.Username
+		}
+		ticket := sshhub.IssueTicket(serverID, userID)
+		return map[string]any{"ok": true, "ticket": ticket}, nil
+	})
+
 	r.GET("/api/ssh/stats", func(c *ctxT) (any, error) {
 		return sshHub.Stats(), nil
 	})
