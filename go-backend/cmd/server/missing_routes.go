@@ -215,14 +215,42 @@ func registerMissingRoutes(r *httpapiRouter) {
 		if port, ok := sc["port"].(float64); ok {
 			cfg.Port = int(port)
 		}
+		if cfg.Port == 0 {
+			cfg.Port = 22
+		}
+		if cfg.User == "" {
+			cfg.User = "root"
+		}
+		// 自定义探测命令（collect.ssh.command）
+		cfg.Command = trim(sc["command"], 2000)
 		if keyID := trim(sc["keyId"], 120); keyID != "" {
-			cfg.KeyContent = collectStore.KeyContent(keyID)
+			if content := collectStore.KeyContent(keyID); content != "" {
+				cfg.KeyContent = content
+			} else if path := collectStore.KeyPath(keyID); path != "" {
+				cfg.KeyPath = path
+			}
 		}
 		res := collector.SSHProbe(cfg)
 		if !res.OK {
 			return nil, httpapiErr(502, "SSH 探测失败："+res.Error)
 		}
+		// 探测成功后写回主机记录（修复：原来只返回结果，页面永远显示离线）
+		at := dbNowISO()
+		d.Lock()
+		applyHostMetrics(target, res, at)
+		if id := trim(target["id"], 200); id != "" {
+			last := d.Metrics[id]
+			if len(last) == 0 || last[len(last)-1].Time != at {
+				pushHostMetric(d, id, target, at)
+			}
+		}
+		evaluateFleetMetrics(d, at)
+		d.Unlock()
+		d.Persist()
+		logPlatform("collector", fmt.Sprintf("手动探测 %s 成功，指标已写回",
+			trim(target["name"], 200)))
 		return map[string]any{"ok": true, "cpu": res.CPU, "memory": res.Memory,
-			"disk": res.Disk, "os": res.OS, "hostname": res.Hostname, "raw": res.Raw}, nil
+			"disk": res.Disk, "os": res.OS, "hostname": res.Hostname, "raw": res.Raw,
+			"lastSeen": at}, nil
 	})
 }

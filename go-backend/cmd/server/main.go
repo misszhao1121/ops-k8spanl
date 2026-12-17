@@ -107,6 +107,10 @@ func main() {
 	registerLLMRoutes(r)
 	registerMissingRoutes(r)
 
+	// 主机采集定时器（复刻 Node server.js:1120）。
+	// 必须在 d 与 collectStore 初始化之后启动；内部先跑一轮让页面立即有数据。
+	startCollectScheduler()
+
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	log.Printf("观星 Intelligent Ops [Go 版]")
 	log.Printf("地址: http://%s", addr)
