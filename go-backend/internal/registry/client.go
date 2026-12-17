@@ -264,8 +264,13 @@ func (c *Client) doOnce(method, path string, headers map[string]string, body []b
 		for k, v := range headers {
 			nextHeaders[k] = v
 		}
+		// 跨主机（典型：Harbor 把 blob 下载重定向到对象存储/MinIO）：
+		// 不能把凭据带过去，且必须按完整 URL 请求——若只取 RequestURI()
+		// 会重新拼回 c.base，又打回 Harbor 拿到错误页（HTML 被当成层内容）。
 		if next.Host != c.base.Host {
 			delete(nextHeaders, "Authorization")
+			// 对象存储/CDN 可能连续多次跳转，交给 followURL 递归处理
+			return c.followURL(method, next, nextHeaders, body, raw, 0)
 		}
 		return c.request(method, next.RequestURI(), map[string]any{
 			"headers": nextHeaders, "body": body, "raw": raw,
@@ -300,6 +305,199 @@ func (c *Client) doOnce(method, path string, headers map[string]string, body []b
 			if err := json.Unmarshal(buf, &parsed); err == nil {
 				out.Body = parsed
 			}
+		}
+	}
+	return out, nil
+}
+
+// openBlobStream 以流方式打开一个 blob，返回可读取的 body（调用方负责 Close）。
+// 用于大层下载：不把内容整体读进内存，避免 32 位进程 OOM。
+// 会跟随跨主机重定向（Harbor → 对象存储），跨主机时不携带凭据。
+func (c *Client) openBlobStream(repo, digest string) (io.ReadCloser, error) {
+	path := "/v2/" + EncodeRepo(repo) + "/blobs/" + digest
+	rc, err := c.openStreamWithAuth(path, 0)
+	if err != nil {
+		return nil, err
+	}
+	return rc, nil
+}
+
+// openStreamWithAuth 发请求并按需认证 / 跟随重定向，返回响应体流。
+func (c *Client) openStreamWithAuth(path string, depth int) (io.ReadCloser, error) {
+	if depth > 5 {
+		return nil, &Error{Status: 502, Message: "重定向次数过多：" + path}
+	}
+	target := *c.base
+	if i := strings.Index(path, "?"); i >= 0 {
+		target.Path = strings.TrimRight(c.base.Path, "/") + path[:i]
+		target.RawQuery = path[i+1:]
+	} else {
+		target.Path = strings.TrimRight(c.base.Path, "/") + path
+	}
+	req, err := http.NewRequest("GET", target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "guanxing-ops/1.0")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode == 401 {
+		challenge := resp.Header.Get("WWW-Authenticate")
+		if challenge != "" {
+			c.challenge = challenge
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if depth > 0 {
+			return nil, &Error{Status: 401, Message: "GET " + path + " → 401 需要认证"}
+		}
+		c.token = ""
+		if aerr := c.authenticate(""); aerr != nil {
+			return nil, aerr
+		}
+		return c.openStreamWithAuth(path, depth+1)
+	}
+
+	// 重定向：Harbor 会把 blob 下载跳到对象存储
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		loc := resp.Header.Get("Location")
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if loc == "" {
+			return nil, &Error{Status: resp.StatusCode, Message: "重定向缺少 Location：" + path}
+		}
+		next, perr := url.Parse(loc)
+		if perr != nil {
+			return nil, &Error{Status: resp.StatusCode, Message: "重定向地址无效"}
+		}
+		if !next.IsAbs() {
+			next = c.base.ResolveReference(next)
+		}
+		// 跨主机：直接请求对象存储，不带任何 registry 凭据
+		if next.Host != c.base.Host {
+			nreq, nerr := http.NewRequest("GET", next.String(), nil)
+			if nerr != nil {
+				return nil, nerr
+			}
+			nreq.Header.Set("User-Agent", "guanxing-ops/1.0")
+			nresp, nerr := c.http.Do(nreq)
+			if nerr != nil {
+				return nil, nerr
+			}
+			if nresp.StatusCode >= 300 && nresp.StatusCode < 400 {
+				loc2 := nresp.Header.Get("Location")
+				_, _ = io.Copy(io.Discard, nresp.Body)
+				nresp.Body.Close()
+				if loc2 == "" {
+					return nil, &Error{Status: nresp.StatusCode, Message: "重定向缺少 Location"}
+				}
+				next2, perr2 := url.Parse(loc2)
+				if perr2 != nil {
+					return nil, &Error{Status: nresp.StatusCode, Message: "重定向地址无效"}
+				}
+				if !next2.IsAbs() {
+					next2 = next.ResolveReference(next2)
+				}
+				nreq2, _ := http.NewRequest("GET", next2.String(), nil)
+				nreq2.Header.Set("User-Agent", "guanxing-ops/1.0")
+				nresp2, nerr2 := c.http.Do(nreq2)
+				if nerr2 != nil {
+					return nil, nerr2
+				}
+				if nresp2.StatusCode >= 400 {
+					b, _ := io.ReadAll(io.LimitReader(nresp2.Body, 512))
+					nresp2.Body.Close()
+					return nil, &Error{Status: nresp2.StatusCode, Message: fmt.Sprintf("GET %s → %d %s", next2, nresp2.StatusCode, truncate(string(b), 300))}
+				}
+				return nresp2.Body, nil
+			}
+			if nresp.StatusCode >= 400 {
+				b, _ := io.ReadAll(io.LimitReader(nresp.Body, 512))
+				nresp.Body.Close()
+				return nil, &Error{Status: nresp.StatusCode, Message: fmt.Sprintf("GET %s → %d %s", next, nresp.StatusCode, truncate(string(b), 300))}
+			}
+			return nresp.Body, nil
+		}
+		return c.openStreamWithAuth(next.RequestURI(), depth+1)
+	}
+
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body.Close()
+		return nil, &Error{Status: resp.StatusCode, Message: fmt.Sprintf("GET %s → %d %s", path, resp.StatusCode, truncate(string(b), 300))}
+	}
+	return resp.Body, nil
+}
+
+// followURL 按绝对 URL 请求并递归跟随重定向（最多 5 跳）。
+// 用于跨主机跳转（Harbor → 对象存储 → CDN）；凭据不跨主机传递。
+func (c *Client) followURL(method string, u *url.URL, headers map[string]string, body []byte, raw bool, depth int) (*Response, error) {
+	if depth >= 5 {
+		return nil, &Error{Status: 502, Message: "重定向次数过多：" + u.String()}
+	}
+	var rdr io.Reader
+	if len(body) > 0 {
+		rdr = strings.NewReader(string(body))
+	}
+	req, err := http.NewRequest(method, u.String(), rdr)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "guanxing-ops/1.0")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		loc := resp.Header.Get("Location")
+		_, _ = io.Copy(io.Discard, resp.Body)
+		if loc == "" {
+			return nil, &Error{Status: resp.StatusCode, Message: fmt.Sprintf("%s → %d 缺少 Location", u, resp.StatusCode)}
+		}
+		next, perr := url.Parse(loc)
+		if perr != nil {
+			return nil, &Error{Status: resp.StatusCode, Message: "重定向地址无效"}
+		}
+		if !next.IsAbs() {
+			next = u.ResolveReference(next)
+		}
+		h := map[string]string{}
+		for k, v := range headers {
+			h[k] = v
+		}
+		if next.Host != u.Host {
+			delete(h, "Authorization")
+		}
+		return c.followURL(method, next, h, body, raw, depth+1)
+	}
+
+	buf, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, &Error{
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("%s → %d %s", u, resp.StatusCode, truncate(string(buf), 300)),
+			Body:    string(buf),
+		}
+	}
+	out := &Response{Status: resp.StatusCode, Headers: resp.Header, Buffer: buf, Text: string(buf)}
+	if !raw && len(buf) > 0 {
+		var parsed any
+		if err := json.Unmarshal(buf, &parsed); err == nil {
+			out.Body = parsed
 		}
 	}
 	return out, nil
@@ -569,11 +767,85 @@ func (c *Client) Manifest(repo, reference string) (map[string]any, error) {
 		return nil, err
 	}
 	digest := DigestOf(res.Buffer)
+	// 解析 manifest 内容，供前端「镜像详情」面板直接使用。
+	// 前端（public/registry.js）读顶层 isList / layers / platforms / raw，
+	// 与 Node 版 registry-api.js 的 GET /manifest 输出保持一致。
+	var mf struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		MediaType     string `json:"mediaType"`
+		Config        *struct {
+			MediaType string `json:"mediaType"`
+			Digest    string `json:"digest"`
+			Size      int64  `json:"size"`
+		} `json:"config"`
+		Layers []struct {
+			MediaType string `json:"mediaType"`
+			Digest    string `json:"digest"`
+			Size      int64  `json:"size"`
+		} `json:"layers"`
+		Manifests []struct {
+			MediaType string `json:"mediaType"`
+			Digest    string `json:"digest"`
+			Size      int64  `json:"size"`
+			Platform  *struct {
+				OS           string `json:"os"`
+				Architecture string `json:"architecture"`
+				Variant      string `json:"variant"`
+			} `json:"platform"`
+			Annotations map[string]string `json:"annotations"`
+		} `json:"manifests"`
+	}
+	_ = json.Unmarshal(res.Buffer, &mf)
+
+	// 多架构判定：有 manifests 数组即 manifest list / OCI index
+	isList := len(mf.Manifests) > 0
+	layers := make([]map[string]any, 0, len(mf.Layers))
+	platforms := make([]map[string]any, 0, len(mf.Manifests))
+	if isList {
+		for _, l := range mf.Manifests {
+			// 跳过 attestation 条目（前端不该展示为可选平台）
+			if l.Annotations != nil && l.Annotations["vnd.docker.reference.type"] == "attestation-manifest" {
+				continue
+			}
+			osName, arch, variant := "unknown", "unknown", ""
+			if l.Platform != nil {
+				if l.Platform.OS != "" {
+					osName = l.Platform.OS
+				}
+				if l.Platform.Architecture != "" {
+					arch = l.Platform.Architecture
+				}
+				variant = l.Platform.Variant
+			}
+			platStr := osName + "/" + arch
+			if variant != "" {
+				platStr += "/" + variant
+			}
+			layers = append(layers, map[string]any{
+				"digest": l.Digest, "size": l.Size, "mediaType": l.MediaType, "platform": platStr,
+			})
+			platforms = append(platforms, map[string]any{
+				"digest": l.Digest, "platform": platStr,
+				"os": osName, "arch": arch, "variant": variant,
+			})
+		}
+	} else {
+		for _, l := range mf.Layers {
+			layers = append(layers, map[string]any{
+				"digest": l.Digest, "size": l.Size, "mediaType": l.MediaType, "platform": "",
+			})
+		}
+	}
+
 	return map[string]any{
 		"repo": repo, "reference": reference, "digest": digest,
 		"mediaType": res.Headers.Get("Content-Type"),
 		"size":      len(res.Buffer),
 		"manifest":  json.RawMessage(res.Buffer),
+		"isList":    isList,
+		"layers":    layers,
+		"platforms": platforms,
+		"raw":       json.RawMessage(res.Buffer),
 		"headers":   headersToMap(res.Headers),
 	}, nil
 }

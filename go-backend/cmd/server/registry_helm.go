@@ -1,9 +1,10 @@
-package main
+﻿package main
 
 import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -252,19 +253,52 @@ func registerRegistryRoutes(r *httpapiRouter) {
 			return nil, notFound("仓库连接不存在")
 		}
 		repo := queryStr(c, "repo")
-		ref := queryStr(c, "reference")
+		// 前端（public/registry.js）与 Node 版基线都用 tag 传标签；
+		// 同时兼容 reference，避免旧调用方 400。
+		ref := queryStr(c, "tag")
+		if ref == "" {
+			ref = queryStr(c, "reference")
+		}
 		if repo == "" || ref == "" {
-			return nil, badRequest("缺少 repo 或 reference 参数")
+			return nil, badRequest("缺少 repo 或 tag 参数")
 		}
 		client, err := registry.New(*conn)
 		if err != nil {
 			return nil, httpapiErr(400, err.Error())
 		}
-		res, err := client.Pull(repo, ref)
+		// 导出为 docker-archive（tar）并直接以二进制流返回，
+		// 前端用 res.blob() 落盘，可用 docker load 导入。
+		res, err := client.ExportImage(repo, ref, queryStr(c, "platform"))
 		if err != nil {
-			return nil, httpapiErr(502, err.Error())
+			return nil, httpapiErr(502, "下载镜像失败："+err.Error())
 		}
-		return res, nil
+		// 层内容落临时文件，用完必须清理（避免占满磁盘）
+		defer res.Cleanup()
+		w := c.Writer
+		w.Header().Set("Content-Type", "application/x-tar")
+		w.Header().Set("Content-Disposition",
+			`attachment; filename*=UTF-8''`+url.PathEscape(res.Filename))
+		w.Header().Set("Cache-Control", "no-store")
+		// 流式输出：边生成 tar 边写响应，不把整份归档驻留内存。
+		// 不用 Content-Length（大小需完整生成才知道），由 chunked 传输编码承载。
+		w.WriteHeader(200)
+		var written int64
+		cw := &countingWriter{w: w}
+		if werr := res.WriteArchive(cw); werr != nil {
+			// 头已发出，无法再改状态码；记录日志便于排查
+			logPlatform("registry", fmt.Sprintf("镜像 %s 流式写出中断：%v", res.Reference, werr))
+			return nil, nil
+		}
+		written = cw.n
+		logPlatform("registry", fmt.Sprintf("镜像 %s 下载完成（%.1f MB，%d 层%s）",
+			res.Reference, float64(written)/1048576, res.LayerCount,
+			func() string {
+				if res.Platform != "" {
+					return "，平台 " + res.Platform
+				}
+				return ""
+			}()))
+		return nil, nil
 	})
 
 	// ---- 上传镜像（push：解析 docker-archive，逐层推 blob + config + manifest）----
@@ -647,6 +681,18 @@ func hasKindLine(text string) bool {
 }
 
 // queryStr 读取查询参数。
+// countingWriter 统计已写出的字节数（用于日志中的实际大小）。
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.n += int64(n)
+	return n, err
+}
+
 func queryStr(c *ctxT, key string) string {
 	return trim(c.Request.URL.Query().Get(key), 1000)
 }
