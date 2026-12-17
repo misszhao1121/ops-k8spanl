@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -263,6 +265,111 @@ func registerRegistryRoutes(r *httpapiRouter) {
 			return nil, httpapiErr(502, err.Error())
 		}
 		return res, nil
+	})
+
+	// ---- 上传镜像（push：解析 docker-archive，逐层推 blob + config + manifest）----
+	r.POST("/api/registry/registries/:id/push", func(c *ctxT) (any, error) {
+		conn := registryStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("仓库连接不存在")
+		}
+		conf := queryStr(c, "confirm")
+		if conf != "1" && conf != "true" {
+			return nil, httpapiErr(409, "上传镜像会写入仓库，请勾选确认后重试")
+		}
+		repo := strings.TrimSpace(queryStr(c, "repo"))
+		if repo == "" {
+			return nil, badRequest("缺少目标仓库 repo")
+		}
+		tag := strings.TrimSpace(queryStr(c, "tag"))
+		if tag == "" {
+			tag = "latest"
+		}
+		var repoTags []string
+		for _, s := range strings.Split(queryStr(c, "repoTags"), ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				repoTags = append(repoTags, s)
+			}
+		}
+
+		payload, err := io.ReadAll(io.LimitReader(c.Request.Body, 2<<30)) // 2GB 上限
+		if err != nil {
+			return nil, httpapiErr(413, "读取镜像内容失败："+err.Error())
+		}
+		if len(payload) == 0 {
+			return nil, badRequest("缺少镜像内容")
+		}
+
+		images, _, err := registry.ParseDockerArchive(payload)
+		if err != nil {
+			return nil, httpapiErr(400, "不是有效的镜像归档："+err.Error())
+		}
+		image := images[0]
+		useTags := repoTags
+		if len(useTags) == 0 {
+			if len(image.RepoTags) > 0 {
+				useTags = image.RepoTags
+			} else {
+				useTags = []string{repo + ":" + tag}
+			}
+		}
+
+		client, err := registry.New(*conn)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+
+		// 1) 推送各层 blob
+		layerCount := 0
+		for _, layer := range image.Layers {
+			digest := registry.DigestOf(layer.Content)
+			if _, err := client.Push(repo, digest, layer.Content); err != nil {
+				return nil, httpapiErr(502, "层上传失败："+err.Error())
+			}
+			layerCount++
+		}
+		// 2) 推送镜像配置
+		configDigest := registry.DigestOf(image.Config)
+		if _, err := client.Push(repo, configDigest, image.Config); err != nil {
+			return nil, httpapiErr(502, "镜像配置上传失败："+err.Error())
+		}
+		// 3) 组装并推送 manifest
+		manifest := map[string]any{
+			"schemaVersion": 2,
+			"mediaType":     "application/vnd.docker.distribution.manifest.v2+json",
+			"config": map[string]any{
+				"mediaType": "application/vnd.docker.container.image.v1+json",
+				"size":      len(image.Config),
+				"digest":    configDigest,
+			},
+			"layers": []map[string]any{},
+		}
+		layersMeta := []map[string]any{}
+		for _, layer := range image.Layers {
+			layersMeta = append(layersMeta, map[string]any{
+				"mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+				"size":      len(layer.Content),
+				"digest":    registry.DigestOf(layer.Content),
+			})
+		}
+		manifest["layers"] = layersMeta
+		mb, err := json.Marshal(manifest)
+		if err != nil {
+			return nil, httpapiErr(500, "manifest 序列化失败："+err.Error())
+		}
+		for _, t := range useTags {
+			ref := t
+			if i := strings.LastIndex(t, ":"); i > 0 {
+				ref = t[i+1:]
+			}
+			if _, err := client.PutManifest(repo, ref, mb, "application/vnd.docker.distribution.manifest.v2+json"); err != nil {
+				return nil, httpapiErr(502, "manifest 上传失败："+err.Error())
+			}
+		}
+		return map[string]any{
+			"ok": true, "repo": repo, "tags": useTags,
+			"layers": layerCount, "configDigest": configDigest,
+		}, nil
 	})
 }
 

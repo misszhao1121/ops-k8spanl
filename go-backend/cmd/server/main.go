@@ -20,6 +20,7 @@ import (
 	"github.com/guanxing/ops/internal/db"
 	"github.com/guanxing/ops/internal/httpapi"
 	"github.com/guanxing/ops/internal/llm"
+	"github.com/guanxing/ops/internal/rbac"
 	"github.com/guanxing/ops/internal/store"
 )
 
@@ -63,6 +64,7 @@ func main() {
 	auth.Demo = cfg.DemoMode
 	auth.AdminPassword = cfg.AdminPassword
 	auth.Verify = verifyUser
+	auth.LookupUser = lookupUser
 
 	// 大模型客户端与技能引擎
 	llmClient = llm.New(cfg.LLMMasterKey)
@@ -103,6 +105,7 @@ func main() {
 	registerRegistryRoutes(r)
 	registerHelmRoutes(r)
 	registerLLMRoutes(r)
+	registerMissingRoutes(r)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	log.Printf("观星 Intelligent Ops [Go 版]")
@@ -179,10 +182,35 @@ func resolveDir() string {
 	return wd
 }
 
-// verifyUser 由 RBAC 存储校验账号（当前实现仅内置管理员，RBAC 用户后续补齐）。
+// verifyUser 由 RBAC 存储校验账号密码（与 Node 版 /api/login 一致）。
+// 返回 nil 表示凭证无效；内置管理员（用户名留空）在 Login 里单独处理。
 func verifyUser(username, password string) *httpapi.User {
-	// 暂只支持内置管理员（用户名留空时走 AdminPassword 分支）
-	return nil
+	u := rbacStore.FindUserByName(strings.ToLower(username))
+	if u == nil || !u.Enabled || u.PasswordHash == "" {
+		return nil
+	}
+	if !rbac.VerifyPassword(password, u.PasswordSalt, u.PasswordHash) {
+		return nil
+	}
+	// 更新最后登录时间
+	u.LastLoginAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	rbacStore.SaveUser(*u)
+	return &httpapi.User{
+		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
+		Roles: u.Roles, Builtin: u.Builtin,
+	}
+}
+
+// lookupUser 按 ID 查询用户（供会话恢复身份用）。
+func lookupUser(userID string) *httpapi.User {
+	u := rbacStore.FindUser(userID)
+	if u == nil {
+		return nil
+	}
+	return &httpapi.User{
+		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
+		Roles: u.Roles, Builtin: u.Builtin,
+	}
 }
 
 // makeID 生成业务 ID（与 Node 版 makeId 前缀风格一致）。

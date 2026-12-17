@@ -24,6 +24,8 @@ type Auth struct {
 	sessions map[string]Session
 	// Verify 用户名密码校验（由主程序注入，读取 RBAC 存储）
 	Verify func(username, password string) *User
+	// LookupUser 按用户 ID 查询用户（由主程序注入，用于恢复会话身份）
+	LookupUser func(userID string) *User
 	// AdminPassword 内置管理员口令
 	AdminPassword string
 	// Demo 演示模式下免登录
@@ -116,7 +118,12 @@ func (a *Auth) CurrentUser(req *http.Request) *User {
 	if s.Admin || s.UserID == "" {
 		return &User{ID: "builtin-admin", Username: "admin", DisplayName: "平台管理员", Roles: []string{"role-platform-admin"}, Builtin: true}
 	}
-	return a.Verify("", "") // 占位：主程序注入更精确的查找
+	if a.LookupUser != nil {
+		if u := a.LookupUser(s.UserID); u != nil {
+			return u
+		}
+	}
+	return nil
 }
 
 // SetSessionCookie 写出会话 Cookie。

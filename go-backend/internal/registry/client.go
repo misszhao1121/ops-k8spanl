@@ -234,10 +234,10 @@ func (c *Client) doOnce(method, path string, headers map[string]string, body []b
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	// 无 token 时不带任何凭据（匿名首探），等待 401 挑战后再走认证；
+	// 直接带 Basic 会让 Harbor 等返回不带 WWW-Authenticate 头的 401，导致认证死锁。
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
-	} else if c.conn.Username != "" {
-		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.conn.Username+":"+c.conn.Password)))
 	}
 
 	resp, err := c.http.Do(req)
@@ -591,6 +591,24 @@ func (c *Client) Pull(repo, reference string) (map[string]any, error) {
 	}, nil
 }
 
+// PutManifest 上传镜像 manifest（tag 或 digest 引用）。
+func (c *Client) PutManifest(repo, reference string, manifest []byte, mediaType string) (map[string]any, error) {
+	path := "/v2/" + EncodeRepo(repo) + "/manifests/" + reference
+	headers := map[string]string{
+		"Content-Type": mediaType,
+		"Accept":       ManifestAccept,
+	}
+	res, err := c.request(http.MethodPut, path, map[string]any{"headers": headers, "body": manifest, "raw": true})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"ok": true, "repo": repo, "reference": reference,
+		"digest": DigestOf(manifest), "size": len(manifest),
+		"status": res.Status,
+	}, nil
+}
+
 // Push 上传镜像层。
 func (c *Client) Push(repo, reference string, content []byte) (map[string]any, error) {
 	// 1) 查是否存在（HEAD）
@@ -621,10 +639,9 @@ func (c *Client) Push(repo, reference string, content []byte) (map[string]any, e
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/octet-stream")
+		// 与 doOnce 保持一致：只带 Bearer token，无 token 即匿名（避免 Basic 触发无挑战 401 死锁）
 		if c.token != "" {
 			req.Header.Set("Authorization", "Bearer "+c.token)
-		} else if c.conn.Username != "" {
-			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.conn.Username+":"+c.conn.Password)))
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
