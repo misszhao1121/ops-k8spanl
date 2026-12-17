@@ -17,8 +17,7 @@ async function sshTerminalPage() {
   const id = SSH.state.serverId;
   if (!id) return `<div class="panel"><div class="empty">请先在服务器列表点击「SSH 终端」</div></div>`;
 
-  const info = await (await api(`/info?serverId=${encodeURIComponent(id)}`)).catch(() => ({}));
-  const server = info.server || {};
+  const server = (store.servers.find((s) => String(s.id) === String(id)) || {});
   const collect = server.collect || {};
   const ssh = collect.ssh || {};
 
@@ -48,12 +47,16 @@ async function fileTreeHTML(serverId, dir) {
   try {
     const r = await sshApi(`/files?serverId=${encodeURIComponent(serverId)}&dir=${encodeURIComponent(dir)}`);
     if (r.error) return `<div class="empty">${h(r.error)}</div>`;
-    const dirs = (r.files || []).filter((f) => f.type === 'dir').sort((a, b) => a.name.localeCompare(b.name));
-    const files = (r.files || []).filter((f) => f.type !== 'dir').sort((a, b) => a.name.localeCompare(b.name));
+    const entries = r.entries || r.files || [];
+    const isDir = (f) => f.isDir === true || f.type === 'dir';
+    const dirs = entries.filter(isDir).sort((a, b) => a.name.localeCompare(b.name));
+    const files = entries.filter((f) => !isDir(f)).sort((a, b) => a.name.localeCompare(b.name));
+    // 子目录一律生成绝对路径（dir === '/' 时拼上根），避免相对路径导致远端 ls 落在 home 下
+    const joinPath = (base, name) => (base === '/' ? '/' + name : base + '/' + name);
     const up = dir === '/' ? '' : `<div class="file-item" data-action="ssh-cd" data-dir="${h(encodeDir(dir.replace(/\/+$/,'').split('/').slice(0,-1).join('/') || '/'))}"><span class="file-icon">${I('arrow')}</span><span class="file-name">..</span></div>`;
-    return up + dirs.map((f) => `<div class="file-item" data-action="ssh-cd" data-dir="${h(encodeDir(dir === '/' ? f.name : dir + '/' + f.name))}"><span class="file-icon">${I('menu')}</span><span class="file-name">${h(f.name)}</span><span class="file-meta">${f.size}B</span></div>`).join('') +
-      files.map((f) => `<div class="file-item" data-action="ssh-file" data-path="${h(encodePath(dir === '/' ? f.name : dir + '/' + f.name))}" data-size="${f.size}"><span class="file-icon">${I('list')}</span><span class="file-name">${h(f.name)}</span><span class="file-meta">${fmtSize(f.size)}</span>
-        <div class="inline-actions"><button class="button small" data-action="ssh-download" data-path="${h(encodePath(dir === '/' ? f.name : dir + '/' + f.name))}">${I('download')}</button></div></div>`).join('') || '<div class="empty">空目录</div>';
+    return up + dirs.map((f) => `<div class="file-item" data-action="ssh-cd" data-dir="${h(encodeDir(joinPath(dir, f.name)))}"><span class="file-icon">${I('menu')}</span><span class="file-name">${h(f.name)}</span><span class="file-meta">${f.size}B</span></div>`).join('') +
+      files.map((f) => `<div class="file-item" data-action="ssh-file" data-path="${h(encodePath(joinPath(dir, f.name)))}" data-size="${f.size}"><span class="file-icon">${I('list')}</span><span class="file-name">${h(f.name)}</span><span class="file-meta">${fmtSize(f.size)}</span>
+        <div class="inline-actions"><button class="button small" data-action="ssh-download" data-path="${h(encodePath(joinPath(dir, f.name)))}">${I('download')}</button></div></div>`).join('') || '<div class="empty">空目录</div>';
   } catch (e) { return `<div class="empty">${h(e.message)}</div>`; }
 }
 
@@ -67,6 +70,7 @@ function fmtSize(n) {
 
 /* ============================ 交互 ============================ */
 const sshClicks = {
+  'ssh-terminal': (el) => { SSH.state.serverId = el.dataset.id; SSH.state.cwd = '/'; if (window.go) window.go('ssh-terminal'); else location.reload(); },
   'ssh-back': () => { SSH.state.serverId = ''; if (window.go) window.go('servers'); else location.reload(); },
   'ssh-refresh': async () => {
     const tree = document.getElementById('ssh-file-tree');
@@ -101,7 +105,7 @@ const sshClicks = {
   'ssh-download': async (el) => {
     const path = decodeURIComponent(el.dataset.path);
     try {
-      const r = await sshApi('/download', 'POST', { serverId: SSH.state.serverId, dir: path });
+      const r = await sshApi('/download', 'POST', { serverId: SSH.state.serverId, path });
       if (r.error) throw new Error(r.error);
       const a = document.createElement('a');
       a.href = r.blobUrl; a.download = r.filename; a.click();
@@ -122,6 +126,9 @@ const sshClicks = {
 };
 
 SSH.clicks = sshClicks;
+
+// 终端页渲染完成后自动建立连接（与 K8S.mount / REG.mount 同模式）
+SSH.mount = (page) => { if (page === 'ssh-terminal' && SSH.state.serverId) openSSHTerminal(SSH.state.serverId); };
 
 /* 上传文件处理 */
 document.addEventListener('change', async (e) => {

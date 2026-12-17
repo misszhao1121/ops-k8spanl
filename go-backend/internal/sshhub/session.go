@@ -214,7 +214,12 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 			switch ch {
 			case chStdin:
 				if len(payload) > 0 {
-					_, _ = stdin.Write(payload)
+					// 前端 Enter 发送 \r（终端惯例），但 ssh -T 无 pty 时远端 bash
+					// 按 LF 分行——孤立的 \r 不会结束命令行，输入会一直挂在缓冲里。
+					// 实测：cmd 管道发 \n 立即执行，发 \r 无输出。把 \r\n → \n、
+					// 孤立 \r → \n 后再写入。
+					normalized := normalizeNewlines(payload)
+					_, _ = stdin.Write(normalized)
 				}
 			case chCtrl:
 				// 控制帧（resize 等）：ssh -T 无 pty，忽略即可
@@ -235,6 +240,34 @@ func (h *Hub) HandleUpgrade(w http.ResponseWriter, r *http.Request) bool {
 		sendFrame(conn, chClose, nil)
 	}
 	return true
+}
+
+// normalizeNewlines 把 \r\n 与孤立 \r 统一成 \n（ssh -T 管道模式的换行规范）。
+func normalizeNewlines(p []byte) []byte {
+	// 快速路径：不含 \r
+	hasCR := false
+	for _, b := range p {
+		if b == '\r' {
+			hasCR = true
+			break
+		}
+	}
+	if !hasCR {
+		return p
+	}
+	out := make([]byte, 0, len(p))
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\r' {
+			// \r\n 跳过 \r 只留 \n；孤立 \r 转成 \n
+			if i+1 < len(p) && p[i+1] == '\n' {
+				continue
+			}
+			out = append(out, '\n')
+			continue
+		}
+		out = append(out, p[i])
+	}
+	return out
 }
 
 // sendFrame 发送一帧（首字节为通道号）。

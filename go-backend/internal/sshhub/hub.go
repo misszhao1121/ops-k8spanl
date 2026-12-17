@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -139,8 +140,12 @@ func (h *Hub) ListKeys() []map[string]any {
 }
 
 // ReadKeyContent 读取私钥内容。
+//
+// 私钥实际由 collector.Store 管理（collector-credentials.json，内容内联在
+// Content 字段，或存于 ssh-keys/ 目录以 Filename 命名）。早期实现读
+// ssh-keys.json——那个文件不存在，导致终端/文件管理全部 Permission denied。
 func (h *Hub) ReadKeyContent(keyID string) string {
-	raw, err := os.ReadFile(filepath.Join(h.dataDir, "ssh-keys.json"))
+	raw, err := os.ReadFile(filepath.Join(h.dataDir, "collector-credentials.json"))
 	if err != nil {
 		return ""
 	}
@@ -154,15 +159,17 @@ func (h *Hub) ReadKeyContent(keyID string) string {
 		if fmt.Sprint(k["id"]) != keyID {
 			continue
 		}
-		name := trim(k["filename"])
-		if name == "" {
-			name = keyID + ".pem"
+		// 优先内联内容（collector.Store.SaveKey 保存的方式）
+		if content := trim(k["content"]); content != "" {
+			return content
 		}
-		content, err := os.ReadFile(filepath.Join(h.dataDir, "ssh-keys", name))
-		if err != nil {
-			return ""
+		// 回退：按 filename 从 ssh-keys 目录读取
+		if name := trim(k["filename"]); name != "" {
+			if b, err := os.ReadFile(filepath.Join(h.dataDir, "ssh-keys", name)); err == nil {
+				return string(b)
+			}
 		}
-		return string(content)
+		return ""
 	}
 	return ""
 }
@@ -184,11 +191,19 @@ func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
 	if keyFile == "" && cfg.KeyID != "" {
 		content := h.ReadKeyContent(cfg.KeyID)
 		if content != "" {
+			// 与 collector.SSHProbe 同一规范化：CRLF→LF、去首尾空白、补结尾换行。
+			// JSON 里存的私钥若带 \r\n 或缺结尾换行，OpenSSH 报 invalid format。
+			content = strings.ReplaceAll(content, "\r\n", "\n")
+			content = strings.TrimSpace(content) + "\n"
 			sum := sha256.Sum256([]byte(cfg.KeyID))
 			tmp := filepath.Join(h.dataDir, ".ssh-tmp", hex.EncodeToString(sum[:])+".pem")
 			if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err == nil {
 				if err := os.WriteFile(tmp, []byte(content), 0o600); err == nil {
-					keyFile = tmp
+					// Windows 上 OpenSSH 检查 NTFS ACL：0o600 的 POSIX 权限位
+					// 不会移除继承的 Users 读权限，会报 UNPROTECTED PRIVATE KEY FILE。
+					if restrictFileACL(tmp) == nil {
+						keyFile = tmp
+					}
 				}
 			}
 		}
@@ -197,6 +212,27 @@ func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
 		args = append(args, "-i", keyFile)
 	}
 	return args, keyFile
+}
+
+// restrictFileACL 收紧文件 ACL（Windows）：禁用继承，只保留当前用户与 SYSTEM。
+// OpenSSH 要求私钥文件不能被其他用户读取，POSIX 权限位在 NTFS 上不生效。
+func restrictFileACL(path string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	user := os.Getenv("USERNAME")
+	if user == "" {
+		return fmt.Errorf("USERNAME 环境变量为空")
+	}
+	// /inheritance:r 移除继承的 ACE；/grant:r 只授予指定用户
+	cmd := exec.Command("icacls", path, "/inheritance:r",
+		"/grant:r", user+":F", "/grant:r", "SYSTEM:F")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("icacls: %s", strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // cleanupKey 清理临时私钥。
