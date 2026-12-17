@@ -1,0 +1,474 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/guanxing/ops/internal/k8s"
+)
+
+var (
+	k8sStore   *k8s.Store
+	k8sClient  *k8s.Client
+)
+
+// initK8s 初始化集群存储与客户端。
+func initK8s() {
+	k8sStore = k8s.NewStore(cfg.DataDir)
+	k8sClient = k8s.NewClient(k8sStore, cfg.Get("K8S_ALLOW_HTTP_CLUSTERS") == "1")
+}
+
+// mutationsAllowed 平台是否允许 K8S 写操作。
+func mutationsAllowed() bool { return cfg.K8SMutations }
+
+// needConfirm 破坏性操作必须确认。
+func needConfirm(body map[string]any, msg string) error {
+	if !mutationsAllowed() {
+		return httpapiErr(403, "平台当前为只读模式（K8S_ALLOW_MUTATIONS=0），该操作已被阻止")
+	}
+	if body == nil || body["confirm"] != true {
+		return httpapiErr(409, msg)
+	}
+	return nil
+}
+
+// registerK8SRoutes 注册 K8S 路由。
+func registerK8SRoutes(r *httpapiRouter) {
+	// ---- 集群管理 ----
+	r.GET("/api/k8s/clusters", func(c *ctxT) (any, error) {
+		list := k8sStore.List()
+		views := []any{}
+		for i := range list {
+			// 老数据可能没有 server 字段，从 kubeconfig 解析并回写
+			k8sStore.EnsureServer(&list[i])
+			views = append(views, list[i].View())
+		}
+		return map[string]any{
+			"clusters": views, "mutations": mutationsAllowed(),
+			"fileImport": cfg.Get("K8S_ALLOW_FILE_IMPORT") == "1",
+			"exportEnabled": cfg.Get("K8S_ALLOW_EXPORT") == "1",
+		}, nil
+	})
+
+	r.POST("/api/k8s/clusters", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		name := trim(body["name"], 120)
+		kubeconfig := trim(body["kubeconfig"], 200000)
+		if name == "" {
+			return nil, badRequest("请填写集群名称")
+		}
+		if kubeconfig == "" {
+			return nil, badRequest("请提供 kubeconfig 内容")
+		}
+		rec := k8s.Cluster{
+			ID: makeID("cluster"), Name: name, Kubeconfig: kubeconfig,
+			Namespace: trim(body["namespace"], 120),
+			Enabled:   true,
+			CreatedAt: nowTime().UTC().Format("2006-01-02T15:04:05.000Z"),
+			UpdatedAt: nowTime().UTC().Format("2006-01-02T15:04:05.000Z"),
+		}
+		// 从 kubeconfig 解析 server 与 context
+		if info := parseKubeconfigSummary(kubeconfig); info != nil {
+			rec.Server = info.Server
+			rec.Context = info.Context
+		}
+		saved := k8sStore.Save(rec)
+		logPlatform("k8s", "接入集群 "+name)
+		return map[string]any{"ok": true, "cluster": saved.View()}, nil
+	})
+
+	r.PATCH("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在或已被移除，请重新选择")
+		}
+		if v, ok := body["name"]; ok {
+			rec.Name = trim(v, 120)
+		}
+		if v, ok := body["context"]; ok {
+			rec.Context = trim(v, 120)
+		}
+		if v, ok := body["namespace"]; ok {
+			rec.Namespace = trim(v, 120)
+		}
+		if v, ok := body["enabled"].(bool); ok {
+			rec.Enabled = v
+		}
+		if v, ok := body["kubeconfig"]; ok && trim(v, 200000) != "" {
+			rec.Kubeconfig = trim(v, 200000)
+			if info := parseKubeconfigSummary(rec.Kubeconfig); info != nil {
+				rec.Server = info.Server
+			}
+		}
+		rec.UpdatedAt = nowTime().UTC().Format("2006-01-02T15:04:05.000Z")
+		saved := k8sStore.Save(*rec)
+		logPlatform("k8s", "修改集群配置 "+saved.Name)
+		return map[string]any{"ok": true, "cluster": saved.View()}, nil
+	})
+
+	r.DELETE("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
+		if !k8sStore.Remove(c.Params["id"]) {
+			return nil, notFound("集群不存在")
+		}
+		logPlatform("k8s", "移除集群 "+c.Params["id"])
+		return map[string]any{"ok": true}, nil
+	})
+
+	r.POST("/api/k8s/clusters/:id/test", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		return k8sClient.Test(*rec), nil
+	})
+
+	r.GET("/api/k8s/clusters/:id/kubeconfig", func(c *ctxT) (any, error) {
+		if cfg.Get("K8S_ALLOW_EXPORT") != "1" {
+			return nil, httpapiErr(403, "凭据导出未开启。确认需要后在服务端设置 K8S_ALLOW_EXPORT=1（凭据明文保存在 k8s-clusters.json，也可直接到服务器上取回）。")
+		}
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		return map[string]any{"name": rec.Name, "context": rec.Context, "kubeconfig": rec.Kubeconfig}, nil
+	})
+
+	// ---- 集群总览 ----
+	r.GET("/api/k8s/clusters/:id/summary", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.Summary(*rec)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- 资源列表 ----
+	r.GET("/api/k8s/clusters/:id/resources", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		rows, err := k8sClient.Resources(*rec, queryStr(c, "kind"), queryStr(c, "namespace"), queryStr(c, "field"), queryInt(c, "limit", 500))
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return map[string]any{"rows": rows, "total": len(rows)}, nil
+	})
+
+	// ---- 集群事件 ----
+	r.GET("/api/k8s/clusters/:id/events", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		events, err := k8sClient.Events(*rec, queryStr(c, "namespace"), queryStr(c, "involvedName"), queryInt(c, "limit", 300))
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		warnings := 0
+		for _, e := range events {
+			if fmt.Sprint(e["type"]) == "Warning" {
+				warnings++
+			}
+		}
+		return map[string]any{"events": events, "total": len(events), "warnings": warnings}, nil
+	})
+
+	// ---- CRD 列表 ----
+	r.GET("/api/k8s/clusters/:id/crds", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		crds, err := k8sClient.CRDs(*rec)
+		if err != nil {
+			// 与 Node 版一致：读取失败时返回空列表 + error 说明
+			return map[string]any{"error": err.Error(), "crds": []any{}}, nil
+		}
+		return map[string]any{"error": "", "crds": crds}, nil
+	})
+
+	// ---- 工作负载操作（scale/restart/delete/…）----
+	r.POST("/api/k8s/clusters/:id/action", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		action := strings.ToLower(trim(body["action"], 40))
+		if action == "" {
+			return nil, badRequest("缺少 action")
+		}
+		safeActions := []string{"scale", "restart", "suspend", "pause", "rollback", "revisions", "cordon", "uncordon", "label", "annotate", "image"}
+		riskyActions := []string{"drain", "delete", "evict", "create"}
+		if contains(safeActions, action) {
+			if !mutationsAllowed() {
+				return nil, httpapiErr(403, "平台当前为只读模式（K8S_ALLOW_MUTATIONS=0），该操作已被阻止")
+			}
+		} else if contains(riskyActions, action) {
+			if err := needConfirm(body, action+" 属于破坏性操作，请勾选确认后重试"); err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, badRequest("不支持的操作：" + action)
+		}
+		out, err := k8sClient.Action(*rec, action, body)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("%s %v", action, body["name"]))
+		return out, nil
+	})
+
+	// ---- 资源对象读写 ----
+	r.GET("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		kind := queryStr(c, "kind")
+		if kind == "" {
+			kind = "pods"
+		}
+		name := queryStr(c, "name")
+		if name == "" {
+			return nil, badRequest("缺少 name 参数")
+		}
+		ns := queryStr(c, "namespace")
+		obj, err := k8sClient.GetObject(*rec, kind, ns, name)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		info, _, ierr := k8sClient.ResolveKind(*rec, kind)
+		res := map[string]any{"object": obj, "yaml": k8s.ToYAML(obj)}
+		if ierr == nil {
+			res["kind"] = info.Kind
+			res["resource"] = info.Resource
+			res["group"] = info.Group
+			res["version"] = info.Version
+			res["namespaced"] = info.Namespaced
+		}
+		return res, nil
+	})
+
+	r.PUT("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "更新资源属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		yamlText := trim(body["yaml"], 500000)
+		if yamlText == "" {
+			return nil, badRequest("缺少 yaml 内容")
+		}
+		out, err := k8sClient.UpdateObject(*rec, yamlText, trim(body["namespace"], 120))
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", "更新集群资源")
+		return out, nil
+	})
+
+	r.DELETE("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			body = map[string]any{}
+		}
+		if err := needConfirm(body, "删除资源属于破坏性操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		kind := queryStr(c, "kind")
+		name := queryStr(c, "name")
+		if kind == "" || name == "" {
+			return nil, badRequest("缺少 kind 或 name 参数")
+		}
+		out, err := k8sClient.DeleteObject(*rec, kind, queryStr(c, "namespace"), name, queryStr(c, "propagation"))
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("删除资源 %s/%s", kind, name))
+		return out, nil
+	})
+
+	// ---- Pod 日志 ----
+	r.GET("/api/k8s/clusters/:id/logs", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		pod := queryStr(c, "pod")
+		if pod == "" {
+			return nil, badRequest("缺少 pod 参数")
+		}
+		prev := queryStr(c, "previous") == "1"
+		tail := queryInt(c, "tail", 500)
+		text, err := k8sClient.PodLogs(*rec, queryStr(c, "namespace"), pod, queryStr(c, "container"), tail, prev)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		// 与 Node 版一致：pod/namespace/container/lines/bytes/truncated/text
+		lines := strings.Split(text, "\n")
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		return map[string]any{
+			"pod": pod, "namespace": queryStr(c, "namespace"),
+			"container": queryStr(c, "container"),
+			"lines":     len(lines),
+			"bytes":     len(text),
+			"truncated": len(lines) >= tail,
+			"text":      text,
+		}, nil
+	})
+
+	// ---- YAML 应用 ----
+	r.POST("/api/k8s/clusters/:id/apply", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "应用 YAML 属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		yamlText := trim(body["yaml"], 500000)
+		if yamlText == "" {
+			return nil, badRequest("缺少 yaml 内容")
+		}
+		dryRun := body["dryRun"] == true
+		out, err := k8sClient.ApplyYAML(*rec, yamlText, trim(body["namespace"], 120), dryRun)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("应用 YAML（%d 项）", out["count"]))
+		return out, nil
+	})
+
+	// ---- 原始请求（apiserver 直连）----
+	r.POST("/api/k8s/clusters/:id/raw", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "原始请求会直接修改集群资源，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		path := trim(body["path"], 1000)
+		if path == "" {
+			return nil, badRequest("缺少 path")
+		}
+		method := strings.ToUpper(trim(body["method"], 10))
+		if method == "" {
+			method = "GET"
+		}
+		out, err := k8sClient.RawRequest(*rec, path, method, trim(body["body"], 500000), trim(body["contentType"], 100))
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- discovery（资源类型列表）----
+	r.GET("/api/k8s/clusters/:id/discovery", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.Discovery(*rec)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- contexts（可用上下文）----
+	r.GET("/api/k8s/clusters/:id/contexts", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		info, err := k8sClient.KubeconfigInfo(*rec)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"contexts": info.Contexts, "current": info.CurrentContext}, nil
+	})
+}
+
+// contains 判断切片是否包含元素。
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// KubeconfigSummary 是 kubeconfig 的摘要信息。
+type KubeconfigSummary struct {
+	Server  string
+	Context string
+}
+
+// parseKubeconfigSummary 从 kubeconfig 文本解析 server 与 current-context。
+// kubeconfig 通常是 YAML（Rancher 生成），用 yaml.v3 解析。
+func parseKubeconfigSummary(kubeconfig string) *KubeconfigSummary {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(kubeconfig), &doc); err != nil {
+		return nil
+	}
+	out := &KubeconfigSummary{}
+	if ctx, ok := doc["current-context"].(string); ok {
+		out.Context = ctx
+	}
+	if clusters, ok := doc["clusters"].([]any); ok {
+		for _, c := range clusters {
+			cm, ok := c.(map[string]any)
+			if !ok {
+				continue
+			}
+			inner, ok := cm["cluster"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if s, ok := inner["server"].(string); ok && out.Server == "" {
+				out.Server = s
+			}
+		}
+	}
+	return out
+}

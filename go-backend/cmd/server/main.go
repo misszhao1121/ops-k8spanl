@@ -84,6 +84,9 @@ func main() {
 	// 采集存储
 	initCollector()
 
+	// K8S 集群接入
+	initK8s()
+
 	// 镜像仓库与 Helm 存储
 	initRegistryHelm()
 
@@ -92,6 +95,7 @@ func main() {
 	registerBusinessRoutes(r)
 	registerPlatformRoutes(r)
 	registerCollectorRoutes(r)
+	registerK8SRoutes(r)
 	registerAgentRoutes(r)
 	registerSSHRoutes(r)
 	registerRegistryRoutes(r)
