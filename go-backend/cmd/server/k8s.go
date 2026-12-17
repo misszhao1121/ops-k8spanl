@@ -225,9 +225,98 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"events": events, "total": len(events), "warnings": warnings}, nil
 	})
 
-	// ---- CRD 列表 ----
-	r.GET("/api/k8s/clusters/:id/crds", func(c *ctxT) (any, error) {
+	// ---- 资源详情（含关联对象与事件）----
+	r.GET("/api/k8s/clusters/:id/describe", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		kind := queryStr(c, "kind")
+		name := queryStr(c, "name")
+		if kind == "" || name == "" {
+			return nil, badRequest("缺少 kind 或 name 参数")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = c.Request.URL.Query().Get("namespace")
+		}
+		out, err := k8sClient.Describe(*rec, kind, ns, name)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- 集群资源用量（metrics.k8s.io）----
+	r.GET("/api/k8s/clusters/:id/metrics", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.Metrics(*rec)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- 探测容器可用 shell ----
+	r.GET("/api/k8s/clusters/:id/shells", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		podName := queryStr(c, "pod")
+		container := queryStr(c, "container")
+		if podName == "" {
+			return nil, badRequest("缺少 pod 参数")
+		}
+		shells, probed := k8sClient.ProbeShells(*rec, ns, podName, container)
+		return map[string]any{
+			"namespace": ns, "pod": podName, "container": container,
+			"shells": shells, "probed": probed,
+			"fallback": k8s.DefaultShells, "tty": true,
+		}, nil
+	})
+
+	// ---- 子资源读取（status/scale 等）----
+	r.GET("/api/k8s/clusters/:id/subresource", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		sub := queryStr(c, "sub")
+		if sub == "" {
+			sub = "status"
+		}
+		kind := queryStr(c, "kind")
+		name := queryStr(c, "name")
+		if kind == "" || name == "" {
+			return nil, badRequest("缺少 kind 或 name 参数")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		out, err := k8sClient.Subresource(*rec, kind, ns, name, sub)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- CRD 列表 ----
+	r.GET("/api/k8s/clusters/:id/crds", func(c *ctxT) (any, error) {		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
 		}
