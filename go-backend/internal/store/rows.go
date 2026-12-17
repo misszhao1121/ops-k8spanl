@@ -68,7 +68,7 @@ func (s *Store) SelectOne(query string, args ...any) (Row, error) {
 	return rows[0], nil
 }
 
-// Table 读取整表（按定义排序）。
+// Table 读取整表（按定义排序），并按列语义类型解码（与 Node 版 _rowToObject 一致）。
 func (s *Store) Table(name string) ([]Row, error) {
 	def, ok := Tables[name]
 	if !ok {
@@ -78,7 +78,64 @@ func (s *Store) Table(name string) ([]Row, error) {
 	if def.Order != "" {
 		order = " ORDER BY " + def.Order
 	}
-	return s.Select(fmt.Sprintf("SELECT * FROM %q%s", name, order))
+	rows, err := s.Select(fmt.Sprintf("SELECT * FROM %q%s", name, order))
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i] = decodeRowByTable(name, rows[i])
+	}
+	return rows, nil
+}
+
+// TableOne 读取整表的第一行（带类型解码）。
+func (s *Store) TableOne(name string) (Row, error) {
+	rows, err := s.Table(name)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return rows[0], nil
+}
+
+// decodeRowByTable 按表定义把一行的 json / bool 列解码成语义值。
+func decodeRowByTable(table string, r Row) Row {
+	def, ok := Tables[table]
+	if !ok {
+		return r
+	}
+	for _, c := range def.Cols {
+		key := Camel(c.Name)
+		if _, exists := r[key]; !exists {
+			continue
+		}
+		switch c.Kind {
+		case "json":
+			r[key] = decodeJSONCell(r[key])
+		case "bool":
+			r[key] = truthy(r[key])
+		}
+	}
+	return r
+}
+
+// decodeJSONCell 把数据库里的 JSON 文本解码成对象/数组。
+// 与 Node 版 _rowToObject 一致：解析失败置 nil（而不是保留损坏的字符串）。
+func decodeJSONCell(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v // 已是对象/数组
+	}
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out any
+	if err := json.Unmarshal([]byte(s), &out); err != nil {
+		return nil
+	}
+	return out
 }
 
 // Upsert 按主键同步整表：删除不存在的行、更新已存在的行、插入新行。

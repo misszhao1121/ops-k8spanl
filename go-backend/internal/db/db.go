@@ -97,7 +97,7 @@ func (d *DB) load() error {
 		return err
 	}
 
-	settings, err := d.st.SelectOne("SELECT * FROM settings LIMIT 1")
+	settings, err := d.st.TableOne("settings")
 	if err != nil {
 		return err
 	}
