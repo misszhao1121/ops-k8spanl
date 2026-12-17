@@ -225,6 +225,52 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"events": events, "total": len(events), "warnings": warnings}, nil
 	})
 
+	// ---- 跨集群统一搜索 ----
+	r.GET("/api/k8s/search", func(c *ctxT) (any, error) {
+		q := c.Request.URL.Query()
+		keyword := trim(q.Get("q"), 120)
+		kinds := []string{}
+		if ks := trim(q.Get("kinds"), 300); ks != "" {
+			for _, s := range strings.Split(ks, ",") {
+				if t := strings.TrimSpace(s); t != "" {
+					kinds = append(kinds, t)
+				}
+			}
+		}
+		ns := trim(q.Get("namespace"), 120)
+		limit := queryInt(c, "limit", 50)
+		out, err := k8sClient.SearchAcrossClusters(nil, keyword, kinds, ns, limit)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- 缓存状态与刷新（Go 版无内存缓存，保持契约兼容）----
+	r.GET("/api/k8s/cache", func(c *ctxT) (any, error) {
+		out := k8s.CacheStats()
+		cl := []map[string]any{}
+		for _, c := range k8sStore.List() {
+			cl = append(cl, map[string]any{"id": c.ID, "name": c.Name, "server": c.Server})
+		}
+		ttl := 60000
+		out["clusters"] = cl
+		out["ttl"] = ttl
+		return out, nil
+	})
+	r.POST("/api/k8s/cache/refresh", func(c *ctxT) (any, error) {
+		clusterID := trim(c.Request.URL.Query().Get("cluster"), 60)
+		if clusterID != "" && k8sStore.Find(clusterID) == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.RefreshCache(clusterID)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("缓存同步完成：刷新 %v 项，失败 %v 项", out["refreshed"], out["failed"]))
+		return out, nil
+	})
+
 	// ---- 跨资源搜索 ----
 	r.GET("/api/k8s/clusters/:id/search", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
