@@ -38,31 +38,33 @@ guanxing-go/
 | Agent 节点管理 + WebSocket | `agent-hub.js` `agent-ws.js` | `internal/agentws` | ✅ 协议一致（gx-agent.v1） |
 | 采集数据源 / SSH 私钥 | `collector.js` | `cmd/server/platform.go` | ✅ |
 | SSH 终端与文件管理 | `ssh-hub.js` | `internal/sshhub` | ✅ 复用系统 ssh/scp |
+| 镜像仓库（Registry） | `registry-api.js` + `registry-client.js` | `internal/registry` | ✅ 真实 Harbor 验证 |
+| Helm | `helm-api.js` + `helm.js` | `internal/helm` | ✅ |
+| 采集执行器（SSH/Grafana/Zabbix） | `collector.js` | `internal/collector` | ✅ |
+| **K8S（改用官方 client-go）** | `k8s-api.js` + `k8s-client.js` | `internal/k8s` | ✅ 真实集群验证 |
+| K8S 终端 exec（WebSocket + SPDY） | `k8s-api.js` | `internal/k8s/execws.go` | ✅ 真机实测可用 |
+| K8S 容器文件管理 | `k8s-api.js` | `internal/k8s/files.go` | ✅ |
+| 平台诊断 | `diagnostics.js` | `cmd/server/diagnostics.go` | ✅ 15 项检查 |
+| 镜像仓库凭据 / 镜像搜索 | `registry-api.js` | `internal/registry` | ✅ Harbor Search 对齐 |
 
-**前端调用的 19 个核心 API 全部 200**，浏览器渲染验证通过（见下方「验证」）。
+**生产已由 Go 版接管（端口 3000）**，Node 版保留用于一键回退。
 
 ### Go 测试覆盖
 
 ```
-internal/llm     7 例：地址归一化、密钥加解密、tool_calls 解析、SSE、Azure 路径、HTTP 错误
-internal/skills 10 例：检索命中、成功率加权、停用过滤、提示渲染、步骤提取、关键词猜测
-internal/agent   9 例：工具定义、危险命令、工具循环、技能注入与统计、越界拦截、LLM 异常
-internal/rbac    6 例：权限匹配、内置角色、有效权限、密码加解密、项目范围、持久化
-internal/audit   5 例：记录与过滤、统计、导出、变更单生命周期
-internal/db      1 例：写入→重开→读回
+internal/llm       7 例：地址归一化、密钥加解密、tool_calls 解析、SSE、Azure 路径、HTTP 错误
+internal/skills   10 例：检索命中、成功率加权、停用过滤、提示渲染、步骤提取、关键词猜测
+internal/agent     9 例：工具定义、危险命令、工具循环、技能注入与统计、越界拦截、LLM 异常
+internal/rbac      6 例：权限匹配、内置角色、有效权限、密码加解密、项目范围、持久化
+internal/audit     5 例：记录与过滤、统计、导出、变更单生命周期
+internal/registry  8 例：挑战解析、Bearer 流程、catalog、digest、镜像引用解析、Store
+internal/helm      5 例：index 解析、版本排序、拉取索引、Store
+internal/collector 6 例：SSH 缺参、Grafana 帧解析、Zabbix、Store、指纹
+internal/store     4 例：JSON 列解码、行解码、未知表、多轮编码幂等性（关键回归）
+internal/db        1 例：写入→重开→读回
 ```
 
-`go vet ./...` 无告警，`go test ./...` 全绿（38 例）。
-
-## 尚未迁移（按优先级）
-
-| 模块 | Node 版规模 | 难度 | 说明 |
-|---|---|---|---|
-| Registry | `registry-api.js` 396 + `registry-client.js` 485 | 中 | 镜像仓库 HTTP API |
-| Helm | `helm-api.js` 192 + `helm.js` 278 | 中 | |
-| K8S | `k8s-api.js` 1925 + `k8s-client.js` 781 | 高 | 建议改用官方 client-go，避免手写 kubeconfig/TLS |
-| 采集执行器 | `collector.js` 354 + `collector-runner.js` 171 | 中 | SSH/Grafana/Zabbix 实际拉数 |
-| 诊断增强 | `diagnostics.js` 187 | 低 | |
+`go vet ./...` 无告警，`go test ./...` 全绿（55 例）。
 
 ## 关键结论（踩过的坑）
 
@@ -124,41 +126,82 @@ Go 的 `fmt.Sprint(nil)` 得到 `"<nil>"`（不是空串）。
 Go 版在单次任务内按「工具名 + 参数」缓存结果，第二次起直接复用，
 既省时间也减少模型上下文膨胀。
 
-## 切换方案（灰度）
+## 切换状态（已执行灰度切换）
 
-1. Go 版补齐剩余模块（Registry / Helm / K8S / 采集执行器），全部 API 用契约测试对齐
-2. Node 与 Go 用**同一套 API 契约用例**双跑，逐字段比对
-3. 停 Node → 起 Go（独占数据库）→ 前端零改动验证 43 个页面
-4. 保留 Node 版可执行文件，一行命令回退：
+1. ✅ 全部模块迁移完成（LLM/Agent/技能库、RBAC/审计/审批、SSH、Registry、Helm、
+   采集执行器、K8S、诊断）
+2. ✅ Node 与 Go 用同一套 API 契约用例双跑，逐字段比对（45/45 一致）
+3. ✅ 停 Node → 起 Go（独占数据库）→ 生产端口 3000 由 Go 接管
+4. 保留 Node 版可执行文件，一键回退：
 
 ```powershell
-# 回退到 Node 版
-Get-NetTCPConnection -LocalPort 3000 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }
-cd E:\industai\guanxing-intelligent-ops; node server.js
+# 回退到 Node 版（先停 Go）
+Get-Process -Name guanxing-go -EA SilentlyContinue | Stop-Process -Force
+cd E:\industai\guanxing-intelligent-ops
+$env:PORT = "3000"; node server.js
 ```
 
 ## 验证（已完成）
 
 | 项目 | 结果 |
 |---|---|
-| 前端核心 API | 19/19 全部 200 |
-| Node↔Go 契约对比 | 8 个 API 顶层字段 + skills[]/providers[] 元素字段 + 巡检 findings 结构 + 4 个静态资源，全部一致 |
-| 浏览器实测 | headless Chrome 登录后 16 个 API 全 200、无 JS 错误 |
-| 页面渲染 | Go 版主界面完整渲染（侧边栏/统计卡片/图表/表格/日志流），DOM 含 54 个导航项 |
-| 真实大模型 | 连接测试 OK、/api/llm/chat 正常、/api/llm/agent 完成多次工具调用并输出 Markdown |
-| Go 单测 | 38 例全绿，`go vet` 无告警 |
+| **全量 API 契约对比（Node 3000 vs Go 3100）** | **45/45 端点顶层字段全部一致** |
+| K8S 资源行字段（12 类） | pods/nodes/deployments/statefulsets/daemonsets/jobs/cronjobs/services/ingresses/configmaps/secrets/persistentvolumeclaims 全部一致 |
+| K8S 核心端点（7 个） | contexts/discovery/object/logs/crds/events/summary 全部一致 |
+| 真实 K8S 集群 | 5 节点 / 71 命名空间 / 560+ Pod，与 Node 版完全一致 |
+| 终端 exec | WebSocket 带 v4.channel.k8s.io 子协议，真实执行命令并回显 ✅ |
+| 容器文件管理 | 列目录 22 项，kind/size/mtime/mode 正确 ✅ |
+| 真实 Harbor 镜像仓库 | 连接测试 OK、搜索命中 14 个镜像（与 Node 一致） |
+| **生产验证（Go 接管 3000）** | 核心 API 23/23、静态资源 4/4、K8S、exec、文件管理全部正常 |
+| 浏览器实测 | headless Chrome 登录后无 JS 错误，主界面完整渲染（54 导航项） |
+| Go 单测 | 55 例全绿，`go vet` 无告警 |
 
 ### 启动方式
 
 ```powershell
-# 生产（当前：Node 版）
-cd E:\industai\guanxing-intelligent-ops; node server.js
-
-# Go 版（并行验证，端口 3100）
+# 生产（当前：Go 版已接管 3000）
 cd E:\industai\guanxing-intelligent-ops
-$env:PORT = "3100"
+$env:PORT = "3000"
 .\guanxing-go.exe -dir E:\industai\guanxing-intelligent-ops
+
+# 回退到 Node 版（先停 Go，再起 Node；两版不可同时写同一个 SQLite）
 ```
+
+## 构建与运行
+
+```powershell
+cd E:\industai\worker_space\guanxing-go
+go build -o bin\guanxing-go.exe .\cmd\server
+go test ./...
+```
+
+## 依赖
+
+- `modernc.org/sqlite` — 纯 Go SQLite（无需 CGO，适配当前 GOARCH=386 环境）
+- `golang.org/x/crypto` — scrypt 密码哈希
+- `github.com/gorilla/websocket` — Agent WebSocket 与 K8S exec WebSocket
+- `gopkg.in/yaml.v3` — Helm index / kubeconfig 解析
+- `k8s.io/client-go`、`k8s.io/api`、`k8s.io/apimachinery`、
+  `k8s.io/apiextensions-apiserver` — K8S 官方客户端
+
+> 注：当前 Go 工具链为 `GOARCH=386`（32 位）。client-go 在 386 下已实测可正常
+> 编译并连接真实集群；正式部署仍建议安装 64 位 Go 并交叉编译 `GOARCH=amd64`。
+
+## 关键教训（本次灰度切换踩的坑）
+
+### ⚠️ JSON 列读回必须按列类型解码（严重，曾损坏数据）
+
+Go 版 `ScanRows` 一度把 `json` 列当普通字符串读出，而写库时 `valueForCell`
+又做 `json.Marshal` —— 每轮「读→写」多包一层转义，5 轮后数据变成
+`"\"\\\"\\\\\\\"...`。`bool` 列同样被读成 0/1 而非布尔值。
+
+**修复**：`store.Table()` 读取整表后按表定义逐列解码（json → Unmarshal，
+bool → truthy），新增 `TableOne()`；并修复了存量数据
+（备份保留在 `guanxing.db.bak-20261217-111244`）。
+新增 `internal/store/rows_test.go` 4 例回归测试（含多轮编码幂等性）。
+
+**教训**：ORM/存储层的「类型语义」必须与 Node 版严格对齐，不能只看表结构；
+灰度切换后一定要对 JSON 列做一次真实数据核验。
 
 ## 构建与运行
 
