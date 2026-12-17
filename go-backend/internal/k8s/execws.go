@@ -103,6 +103,10 @@ func (m *Client) HandleExecWebSocket(w http.ResponseWriter, req *http.Request, t
 
 	go func() {
 		defer stdinW.Close()
+		// 客户端断开（ReadMessage 报错）时必须取消 exec 上下文：
+		// 否则交互式 shell 收到 stdin EOF 也不一定退出，StreamWithContext
+		// 会一直阻塞，defer 的调试 Pod 清理（节点模式）永远执行不到。
+		defer cancel()
 		for {
 			msgType, data, err := conn.ReadMessage()
 			if err != nil {
