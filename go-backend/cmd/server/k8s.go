@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -12,12 +13,33 @@ import (
 var (
 	k8sStore   *k8s.Store
 	k8sClient  *k8s.Client
+	k8sExecHub *k8s.ExecHub
 )
 
 // initK8s 初始化集群存储与客户端。
 func initK8s() {
 	k8sStore = k8s.NewStore(cfg.DataDir)
 	k8sClient = k8s.NewClient(k8sStore, cfg.Get("K8S_ALLOW_HTTP_CLUSTERS") == "1")
+	k8sExecHub = k8s.NewExecHub()
+}
+
+// handleK8SExecWebSocket 处理 K8S 终端的 WebSocket 升级。
+func handleK8SExecWebSocket(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/api/k8s/exec" {
+		return false
+	}
+	token := r.URL.Query().Get("t")
+	if token == "" {
+		http.Error(w, "missing token", http.StatusBadRequest)
+		return true
+	}
+	ticket := k8sExecHub.Take(token)
+	if ticket == nil {
+		http.Error(w, "invalid or expired ticket", http.StatusUnauthorized)
+		return true
+	}
+	k8sClient.HandleExecWebSocket(w, r, ticket)
+	return true
 }
 
 // mutationsAllowed 平台是否允许 K8S 写操作。
@@ -411,6 +433,199 @@ func registerK8SRoutes(r *httpapiRouter) {
 		if err != nil {
 			return nil, httpapiErr(502, err.Error())
 		}
+		return out, nil
+	})
+
+	// ---- 终端 exec（票据 + WebSocket）----
+	r.POST("/api/k8s/clusters/:id/exec-ticket", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		pod := trim(body["pod"], 200)
+		node := trim(body["node"], 200)
+		if pod == "" && node == "" {
+			return nil, badRequest("缺少 pod 或 node 参数")
+		}
+		ns := trim(body["namespace"], 120)
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		container := trim(body["container"], 200)
+		shell := trim(body["shell"], 100)
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		cols := body["cols"]
+		rows := body["rows"]
+		cInt, _ := cols.(float64)
+		rInt, _ := rows.(float64)
+		tty := true
+		if v, ok := body["tty"].(bool); ok {
+			tty = v
+		}
+		kind := "pod"
+		if node != "" {
+			kind = "node"
+		}
+		ticket, err := k8sExecHub.Issue(rec.ID, kind, ns, pod, container, shell, node, tty, int(cInt), int(rInt))
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("签发终端票据 %s/%s", kind, pod))
+		out := map[string]any{
+			"token": ticket.Token, "type": ticket.Type,
+			"namespace": ticket.Namespace, "pod": ticket.Pod,
+			"container": ticket.Container, "shell": ticket.Shell,
+			"command": strings.Join(ticket.Command, " "),
+			"tty": ticket.TTY, "cols": ticket.Cols, "rows": ticket.Rows,
+			"clusterId": rec.ID,
+		}
+		if kind == "node" {
+			out["nodeName"] = ticket.NodeName
+			out["namespace"] = ""
+			out["pod"] = ""
+			out["container"] = ""
+			out["command"] = ""
+		}
+		return out, nil
+	})
+
+	// ---- 容器文件管理 ----
+	r.GET("/api/k8s/clusters/:id/files", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		pod := queryStr(c, "pod")
+		if pod == "" {
+			return nil, badRequest("缺少 pod 参数")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		container := queryStr(c, "container")
+		dir := queryStr(c, "path")
+		if dir == "" {
+			dir = "/"
+		}
+		entries, err := k8sClient.ListContainerFiles(*rec, ns, pod, container, dir)
+		if err != nil {
+			if strings.Contains(err.Error(), "目录不存在") {
+				return nil, notFound(err.Error())
+			}
+			return nil, httpapiErr(502, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("浏览容器文件 %s/%s/%s:%s（%d 项）", ns, pod, container, dir, len(entries)))
+		return map[string]any{
+			"namespace": ns, "pod": pod, "container": container,
+			"path": dir, "entries": entries, "total": len(entries),
+		}, nil
+	})
+
+	r.GET("/api/k8s/clusters/:id/files/content", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		pod := queryStr(c, "pod")
+		path := queryStr(c, "path")
+		if pod == "" || path == "" {
+			return nil, badRequest("缺少 pod 或 path 参数")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		content, size, err := k8sClient.ReadContainerFile(*rec, ns, pod, queryStr(c, "container"), path)
+		if err != nil {
+			if strings.Contains(err.Error(), "文件不存在") {
+				return nil, notFound(err.Error())
+			}
+			return nil, httpapiErr(502, err.Error())
+		}
+		return map[string]any{
+			"namespace": ns, "pod": pod, "path": path,
+			"content": content, "size": size, "encoding": "base64",
+		}, nil
+	})
+
+	r.PUT("/api/k8s/clusters/:id/files/content", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "写入容器文件属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		pod := trim(body["pod"], 200)
+		path := trim(body["path"], 1000)
+		content := trim(body["content"], 10000000)
+		if pod == "" || path == "" {
+			return nil, badRequest("缺少 pod 或 path")
+		}
+		ns := trim(body["namespace"], 120)
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		if err := k8sClient.WriteContainerFile(*rec, ns, pod, trim(body["container"], 200), path, content); err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("写入容器文件 %s/%s:%s", ns, pod, path))
+		return map[string]any{"ok": true, "path": path}, nil
+	})
+
+	r.POST("/api/k8s/clusters/:id/files/op", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "文件操作会修改容器内容，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		pod := trim(body["pod"], 200)
+		op := trim(body["op"], 40)
+		path := trim(body["path"], 1000)
+		if pod == "" || op == "" || path == "" {
+			return nil, badRequest("缺少 pod、op 或 path")
+		}
+		ns := trim(body["namespace"], 120)
+		if ns == "" {
+			ns = rec.Namespace
+		}
+		if ns == "" {
+			ns = "default"
+		}
+		out, err := k8sClient.ContainerFileOp(*rec, ns, pod, trim(body["container"], 200), op, path, trim(body["dest"], 1000))
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("容器文件操作 %s %s/%s:%s", op, ns, pod, path))
 		return out, nil
 	})
 

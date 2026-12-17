@@ -127,6 +127,9 @@ func main() {
 		if agentHub.HandleUpgrade(w, req) {
 			return
 		}
+		if handleK8SExecWebSocket(w, req) {
+			return
+		}
 		handler.ServeHTTP(w, req)
 	})
 
