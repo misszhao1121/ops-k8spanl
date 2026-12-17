@@ -271,6 +271,93 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return out, nil
 	})
 
+	// ---- 批量标签/注解编辑 ----
+	r.POST("/api/k8s/clusters/:id/batch-meta", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		mode := trim(body["mode"], 20)
+		if mode != "label" && mode != "annotate" {
+			return nil, badRequest("mode 需为 label 或 annotate")
+		}
+		items, _ := body["items"].([]any)
+		patchMap, _ := body["patch"].(map[string]any)
+		removeAny, _ := body["remove"].([]any)
+		remove := []string{}
+		for _, r := range removeAny {
+			if s := trim(r, 120); s != "" {
+				remove = append(remove, s)
+			}
+		}
+		out, err := k8sClient.BatchMeta(*rec, mode, items, patchMap, remove)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("批量更新 %s：%v/%v 成功", mode, out["succeeded"], out["total"]))
+		return out, nil
+	})
+
+	// ---- 克隆工作负载 ----
+	r.POST("/api/k8s/clusters/:id/clone", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "克隆资源属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		kind := trim(body["kind"], 60)
+		name := trim(body["name"], 200)
+		newName := trim(body["newName"], 120)
+		ns := trim(body["namespace"], 120)
+		var replicas *int
+		if v, ok := body["replicas"].(float64); ok {
+			r := int(v)
+			replicas = &r
+		}
+		stripLabels := true
+		if v, ok := body["stripLabels"].(bool); ok {
+			stripLabels = v
+		}
+		out, err := k8sClient.CloneResource(*rec, kind, name, ns, newName, replicas, stripLabels)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("克隆 %s %s → %s", kind, name, newName))
+		return out, nil
+	})
+
+	// ---- 关联资源批量保存 ----
+	r.POST("/api/k8s/clusters/:id/related-save", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		if err := needConfirm(body, "保存关联资源属于写操作，请勾选确认后重试"); err != nil {
+			return nil, err
+		}
+		items, _ := body["items"].([]any)
+		out, err := k8sClient.RelatedSave(*rec, items)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		logPlatform("k8s", fmt.Sprintf("保存关联资源：%v/%v 成功", out["succeeded"], out["total"]))
+		return out, nil
+	})
+
 	// ---- 跨资源搜索 ----
 	r.GET("/api/k8s/clusters/:id/search", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
