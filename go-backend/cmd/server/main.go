@@ -98,6 +98,7 @@ func main() {
 	registerK8SRoutes(r)
 	registerAgentRoutes(r)
 	registerSSHRoutes(r)
+	registerExportRoutes(r)
 	registerRegistryRoutes(r)
 	registerHelmRoutes(r)
 	registerLLMRoutes(r)
