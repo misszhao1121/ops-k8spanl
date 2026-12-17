@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,6 +45,11 @@ func (m *Client) HandleExecWebSocket(w http.ResponseWriter, req *http.Request, t
 		return
 	}
 	defer conn.Close()
+
+	// 节点模式：会话结束后删除一次性调试 Pod（失败静默，另有孤儿清扫兜底）
+	if ticket.Type == "node" && ticket.NodeDebug != nil {
+		defer m.DeleteNodeDebugPod(*cluster, ticket.NodeDebug.Namespace, ticket.NodeDebug.Name)
+	}
 
 	cs, err := m.ClientSet(*cluster, cluster.Context)
 	if err != nil {
@@ -91,6 +97,10 @@ func (m *Client) HandleExecWebSocket(w http.ResponseWriter, req *http.Request, t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// 终端尺寸队列（初始尺寸 + 后续 resize 帧）
+	sizeCh := make(chan remotecommand.TerminalSize, 4)
+	sizeCh <- remotecommand.TerminalSize{Width: uint16(ticket.Cols), Height: uint16(ticket.Rows)}
+
 	go func() {
 		defer stdinW.Close()
 		for {
@@ -104,18 +114,26 @@ func (m *Client) HandleExecWebSocket(w http.ResponseWriter, req *http.Request, t
 				if len(data) == 0 {
 					continue
 				}
-				if data[0] == 0 {
+				switch data[0] {
+				case 0: // stdin
 					if _, err := stdinW.Write(data[1:]); err != nil {
 						return
+					}
+				case 4: // 终端尺寸调整：{"Cols":100,"Rows":28}
+					var size struct {
+						Cols int `json:"Cols"`
+						Rows int `json:"Rows"`
+					}
+					if json.Unmarshal(data[1:], &size) == nil && size.Cols > 0 && size.Rows > 0 {
+						select {
+						case sizeCh <- remotecommand.TerminalSize{Width: uint16(size.Cols), Height: uint16(size.Rows)}:
+						default: // 队列满时丢弃旧尺寸，避免阻塞输入
+						}
 					}
 				}
 			}
 		}
 	}()
-
-	// 终端尺寸队列
-	sizeCh := make(chan remotecommand.TerminalSize, 4)
-	sizeCh <- remotecommand.TerminalSize{Width: uint16(ticket.Cols), Height: uint16(ticket.Rows)}
 
 	go func() {
 		buf := make([]byte, 32*1024)

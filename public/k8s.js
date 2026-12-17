@@ -561,7 +561,6 @@ async function openNodeTerminal(nodeName) {
   if (!ok) return;
   const clusterName = (currentCluster() || {}).name || '';
   modal(`节点终端 · ${clusterName} · ${nodeName}`, '<div class="empty">正在创建调试容器（拉取镜像可能需要数十秒）…</div>', null, 1040);
-  const host = document.getElementById('k8s-term-host');
   // 先弹确认框拿尺寸（占位），实际终端在票据成功后创建
   let ticket;
   let term = null;
@@ -576,7 +575,7 @@ async function openNodeTerminal(nodeName) {
   modal(`节点终端 · ${clusterName} · ${nodeName}（宿主机 chroot）`,
     `<div class="k8s-term-bar"><span class="k8s-meta">${I('server')} 节点 ${h(nodeName)} · 临时调试容器 · chroot /host</span>
       <span class="k8s-term-status" id="k8s-term-status">等待调试容器就绪…</span>
-      <div class="inline-actions"><button class="button small" id="k8s-term-download" data-action="k8s-term-download" data-filename="${h(namespace)}-${h(pod)}-${h(container)}">${I('download')} 下载历史</button><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
+      <div class="inline-actions"><button class="button small" id="k8s-term-download" data-action="k8s-term-download" data-filename="node-${h(nodeName)}">${I('download')} 下载历史</button><button class="button small" id="k8s-term-copy">${I('clipboard')} 复制画面</button><button class="button small" id="k8s-term-clear">清屏</button><button class="button small" id="k8s-term-fit">重新适配</button></div></div>
     <div class="k8s-term-host" id="k8s-term-host" aria-label="节点终端"></div>
     <div class="page-notice mt12">已进入节点宿主机文件系统（<code>/host</code> 为宿主机根目录）。操作直接作用于节点本身；退出（<code>exit</code>）后调试容器自动删除。禁止在该终端执行影响节点稳定的命令。</div>`, null, 1040);
 

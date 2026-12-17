@@ -20,7 +20,8 @@ var (
 func initK8s() {
 	k8sStore = k8s.NewStore(cfg.DataDir)
 	k8sClient = k8s.NewClient(k8sStore, cfg.Get("K8S_ALLOW_HTTP_CLUSTERS") == "1")
-	k8sExecHub = k8s.NewExecHub()
+	// 带 client，支持节点终端（需创建调试 Pod）
+	k8sExecHub = k8s.NewExecHubWithClient(k8sClient)
 }
 
 // handleK8SExecWebSocket 处理 K8S 终端的 WebSocket 升级。
@@ -881,9 +882,14 @@ func registerK8SRoutes(r *httpapiRouter) {
 		if node != "" {
 			kind = "node"
 		}
-		ticket, err := k8sExecHub.Issue(rec.ID, kind, ns, pod, container, shell, node, tty, int(cInt), int(rInt))
+		// 节点模式会创建一次性特权调试 Pod（挂载宿主机根目录）并等待就绪
+		nodeCfg := k8s.NodeDebugConfig{
+			Namespace: cfg.Get("K8S_NODE_DEBUG_NAMESPACE"),
+			Image:     cfg.Get("K8S_NODE_DEBUG_IMAGE"),
+		}
+		ticket, err := k8sExecHub.Issue(*rec, kind, ns, pod, container, shell, node, tty, int(cInt), int(rInt), nodeCfg)
 		if err != nil {
-			return nil, badRequest(err.Error())
+			return nil, httpapiErr(502, err.Error())
 		}
 		logPlatform("k8s", fmt.Sprintf("签发终端票据 %s/%s", kind, pod))
 		out := map[string]any{
@@ -896,10 +902,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		if kind == "node" {
 			out["nodeName"] = ticket.NodeName
-			out["namespace"] = ""
-			out["pod"] = ""
-			out["container"] = ""
-			out["command"] = ""
+			// 节点模式实际 exec 的是调试 Pod 的 debug 容器（chroot /host）
+			out["namespace"] = ticket.Namespace
+			out["pod"] = ticket.Pod
+			out["container"] = ticket.Container
+			out["command"] = strings.Join(ticket.Command, " ")
 		}
 		return out, nil
 	})

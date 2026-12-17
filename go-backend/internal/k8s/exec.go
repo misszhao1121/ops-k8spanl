@@ -41,6 +41,10 @@ type ExecTicket struct {
 	Rows      int
 	NodeName  string
 	CreatedAt time.Time
+
+	// NodeDebug 是节点模式下已就绪的调试 Pod（pod 模式为 nil）。
+	// 会话结束（WebSocket 关闭）后需调用 DeleteNodeDebugPod 清理。
+	NodeDebug *NodeDebugPod
 }
 
 // ExecHub 管理 exec 票据与 WebSocket 升级。
@@ -48,6 +52,8 @@ type ExecHub struct {
 	mu      sync.Mutex
 	tickets map[string]*ExecTicket
 	ttl     time.Duration
+	// client 用于节点模式下创建调试 Pod
+	client *Client
 }
 
 // NewExecHub 创建 exec 票据管理器。
@@ -55,8 +61,23 @@ func NewExecHub() *ExecHub {
 	return &ExecHub{tickets: map[string]*ExecTicket{}, ttl: 5 * time.Minute}
 }
 
+// NewExecHubWithClient 创建带集群客户端的票据管理器（支持节点终端）。
+func NewExecHubWithClient(client *Client) *ExecHub {
+	return &ExecHub{tickets: map[string]*ExecTicket{}, ttl: 5 * time.Minute, client: client}
+}
+
+// prepareNodeDebugPod 为节点模式创建调试 Pod。
+func (h *ExecHub) prepareNodeDebugPod(cluster Cluster, nodeName string, cfg NodeDebugConfig) (*NodeDebugPod, error) {
+	if h.client == nil {
+		return nil, fmt.Errorf("节点终端未启用（服务端未初始化集群客户端）")
+	}
+	return h.client.EnsureNodeDebugPod(cluster, nodeName, cfg)
+}
+
 // Issue 签发 exec 票据。
-func (h *ExecHub) Issue(clusterID, kind, namespace, pod, container, shell, nodeName string, tty bool, cols, rows int) (*ExecTicket, error) {
+// 节点模式（kind=node）会先创建一次性特权调试 Pod 并等待就绪（可能数十秒），
+// 成功后 ticket.NodeDebug 记录该 Pod，WebSocket 侧 exec 进调试容器再 chroot /host。
+func (h *ExecHub) Issue(cluster Cluster, kind, namespace, pod, container, shell, nodeName string, tty bool, cols, rows int, nodeCfg NodeDebugConfig) (*ExecTicket, error) {
 	if cols < 20 {
 		cols = 20
 	}
@@ -93,12 +114,30 @@ func (h *ExecHub) Issue(clusterID, kind, namespace, pod, container, shell, nodeN
 	_, _ = rand.Read(b)
 	token := hex.EncodeToString(b)
 	ticket := &ExecTicket{
-		Token: token, ClusterID: clusterID, Type: kind,
+		Token: token, ClusterID: cluster.ID, Type: kind,
 		Namespace: namespace, Pod: pod, Container: container,
 		Shell: shell, Command: command, TTY: tty,
 		Cols: cols, Rows: rows, NodeName: nodeName,
 		CreatedAt: time.Now(),
 	}
+
+	// 节点模式：创建调试 Pod 并等待就绪，把 Pod 信息写进票据
+	if kind == "node" {
+		if nodeName == "" {
+			return nil, fmt.Errorf("缺少节点名称")
+		}
+		// 节点模式下 exec 的目标是调试容器，命令改为 chroot 到宿主机
+		debugPod, err := h.prepareNodeDebugPod(cluster, nodeName, nodeCfg)
+		if err != nil {
+			return nil, err
+		}
+		ticket.NodeDebug = debugPod
+		ticket.Namespace = debugPod.Namespace
+		ticket.Pod = debugPod.Name
+		ticket.Container = nodeDebugContainer
+		ticket.Command = ChrootCommand(shell)
+	}
+
 	h.mu.Lock()
 	h.tickets[token] = ticket
 	// 清理过期票据
