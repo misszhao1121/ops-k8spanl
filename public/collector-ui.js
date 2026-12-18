@@ -89,7 +89,7 @@ function collectFields(host) {
     { name: 'sshHost', label: 'SSH 主机（留空则用上面的主机 IP）', ph: '10.0.0.5' },
     { name: 'sshPort', label: 'SSH 端口', ph: '22' },
     { name: 'sshUser', label: 'SSH 用户', ph: 'root' },
-    { name: 'sshPassword', label: 'SSH 密码', type: 'password', ph: '（配合 sshpass 使用）' },
+    { name: 'sshPassword', label: 'SSH 密码', type: 'password', ph: '（配置密码后使用密码认证，不使用私钥）' },
     { name: 'sshKeyId', label: 'SSH 私钥（已保存）', type: 'select', options: [['', '（不使用私钥）']] },
     { name: 'sshKeyUpload', label: '上传私钥文件', type: 'file', accept: '.pem,.key,text/plain', ph: '选择 .pem / id_rsa 文件' },
     { name: 'sshKeyPaste', label: '或粘贴私钥内容', type: 'textarea', ph: '-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----' },
@@ -122,6 +122,23 @@ function collectFields(host) {
     set('sshPort', (cur.ssh && cur.ssh.port) || 22);
     set('sshUser', (cur.ssh && cur.ssh.user) || 'root');
     set('sshPassword', '');
+    // 密码不回显明文：已配置时提示「已设置」，留空保存表示不修改
+    const pwEl = root.querySelector('[name="sshPassword"]');
+    if (pwEl) {
+      const already = !!(cur.ssh && (cur.ssh.passwordSet || cur.ssh.password));
+      pwEl.placeholder = already ? '（密码已设置，留空则保持不变）' : '（配置密码后使用密码认证，不使用私钥）';
+      let tip = pwEl.parentElement && pwEl.parentElement.querySelector('.field-help.gx-pw-tip');
+      if (already) {
+        if (!tip) {
+          tip = document.createElement('div');
+          tip.className = 'field-help gx-pw-tip';
+          pwEl.parentElement.appendChild(tip);
+        }
+        tip.textContent = '该主机已配置 SSH 密码，保存时留空即保持不变；填写新值则覆盖。';
+      } else if (tip) {
+        tip.remove();
+      }
+    }
     set('sshKeyId', (cur.ssh && cur.ssh.keyId) || '');
     set('sshKeyPath', (cur.ssh && cur.ssh.keyPath) || '');
     set('sshKeyPaste', '');

@@ -38,6 +38,11 @@ func registerBusinessRoutes(r *httpapiRouter) {
 			"lastSeen": db.NowISO(), "demo": false,
 			"createdAt": db.NowISO(), "templateId": trim(body["templateId"], 60),
 		}
+		// 采集配置（采集方式 / SSH 凭据 / 间隔）——前端弹窗会提交 collect，
+		// 之前被忽略导致用户配的 SSH 信息从未落库。
+		if c := normalizeCollect(body["collect"]); c != nil {
+			rec["collect"] = c
+		}
 		d.Servers = append([]store.Row{rec}, d.Servers...)
 		d.Unlock()
 		logPlatform("server", "添加服务器 "+name)
@@ -74,6 +79,28 @@ func registerBusinessRoutes(r *httpapiRouter) {
 			s := trim(v, 20)
 			if s == "offline" || s == "online" {
 				target["status"] = s
+			}
+		}
+		// 采集配置更新（采集方式 / SSH 主机、端口、用户、密码、私钥 / 间隔）
+		if raw, ok := body["collect"]; ok && raw != nil {
+			if c := normalizeCollect(raw); c != nil {
+				// 密码留空表示「不修改」——前端不回显明文密码，留空不能把已存的密码清掉
+				if sc, ok := c["ssh"].(map[string]any); ok {
+					// 但显式要求清除（clearPassword）时照清
+					if clearPwd, _ := sc["clearPassword"].(bool); clearPwd {
+						sc["password"] = ""
+						delete(sc, "clearPassword")
+					} else if trim(sc["password"], 200) == "" {
+						if old, ok := target["collect"].(map[string]any); ok {
+							if osc, ok := old["ssh"].(map[string]any); ok {
+								if keep := trim(osc["password"], 200); keep != "" {
+									sc["password"] = keep
+								}
+							}
+						}
+					}
+				}
+				target["collect"] = c
 			}
 		}
 		rec := target

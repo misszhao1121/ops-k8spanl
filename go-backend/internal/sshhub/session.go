@@ -177,7 +177,7 @@ waitResize:
 
 	// 构建 ssh 参数：-T 替换为 -tt 强制分配 pty，远端 stty 到真实尺寸后
 	// exec 登录 shell——输出按真实宽度排版，且有命令回显与提示符。
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile, askpass := h.buildArgs(cfg)
 	defer h.cleanupKey(keyFile)
 	for i, a := range args {
 		if a == "-T" {
@@ -189,6 +189,8 @@ waitResize:
 
 	cmd := exec.Command("ssh", args...)
 	cmd.Env = append(os.Environ(), "SSH_ASKPASS=", "DISPLAY=:0")
+	// 配置了密码 → 用 askpass 非交互提供密码（覆盖上面的空 SSH_ASKPASS）
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

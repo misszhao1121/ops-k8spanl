@@ -288,8 +288,8 @@ func sshConfigOf(s map[string]any, cfg map[string]any, res *HostCollectResult) c
 	if out.Host == "" {
 		out.Host = trim(s["ip"], 200)
 	}
-	if p, ok := sc["port"].(float64); ok && p > 0 {
-		out.Port = int(p)
+	if p := intOfField(sc["port"], 0); p > 0 {
+		out.Port = p
 	} else {
 		out.Port = 22
 	}

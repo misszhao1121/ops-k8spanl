@@ -92,7 +92,10 @@ func (h *Hub) ReadServerSSH(serverID string) *Config {
 		host = trim(target["ip"])
 	}
 	port := 22
-	if p, ok := ssh["port"].(float64); ok && p > 0 {
+	// 端口可能是 int（库内存储）或 float64（JSON 解析），两种都要认
+	if p, ok := ssh["port"].(int); ok && p > 0 {
+		port = p
+	} else if p, ok := ssh["port"].(float64); ok && p > 0 {
 		port = int(p)
 	}
 	user := trim(ssh["user"])
@@ -174,8 +177,10 @@ func (h *Hub) ReadKeyContent(keyID string) string {
 	return ""
 }
 
-// buildArgs 构建 ssh 参数（含凭据），返回参数与需要清理的临时私钥路径。
-func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
+// buildArgs 构建 ssh 参数（含凭据），返回参数、需清理的临时私钥路径与 askpass 脚本路径。
+//
+// 密码优先于私钥：配置了密码时不带 -i，并强制 password 认证。
+func (h *Hub) buildArgs(cfg *Config) ([]string, string, string) {
 	args := []string{
 		"-o", "BatchMode=no", "-o", "ConnectTimeout=10",
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
@@ -183,12 +188,19 @@ func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
 		"-o", "LogLevel=ERROR", "-T", "-p", fmt.Sprint(cfg.Port),
 	}
 	keyFile := ""
-	if cfg.KeyPath != "" {
+	askpass := ""
+	// 配置了密码 → 走密码认证，不使用私钥
+	if hasPassword(cfg.Password) {
+		if ap, err := h.prepareAskpass(cfg.Password); err == nil {
+			askpass = ap
+			args = append(args, passwordArgs(cfg.Password)...)
+		}
+	} else if cfg.KeyPath != "" {
 		if _, err := os.Stat(cfg.KeyPath); err == nil {
 			keyFile = cfg.KeyPath
 		}
 	}
-	if keyFile == "" && cfg.KeyID != "" {
+	if keyFile == "" && cfg.KeyID != "" && !hasPassword(cfg.Password) {
 		content := h.ReadKeyContent(cfg.KeyID)
 		if content != "" {
 			// 与 collector.SSHProbe 同一规范化：CRLF→LF、去首尾空白、补结尾换行。
@@ -211,20 +223,20 @@ func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
 	if keyFile != "" {
 		args = append(args, "-i", keyFile)
 	}
-	return args, keyFile
+	return args, keyFile, askpass
 }
 
 // buildScpArgs 构建 scp 参数。scp 的端口选项是大写 -P（小写 -p 是
 // "保留文件时间"），直接复用 buildArgs 会把参数解析错位导致认证失败，
 // 这里显式转换。
-func (h *Hub) buildScpArgs(cfg *Config) ([]string, string) {
-	args, keyFile := h.buildArgs(cfg)
+func (h *Hub) buildScpArgs(cfg *Config) ([]string, string, string) {
+	args, keyFile, askpass := h.buildArgs(cfg)
 	for i, a := range args {
 		if a == "-p" {
 			args[i] = "-P"
 		}
 	}
-	return args, keyFile
+	return args, keyFile, askpass
 }
 
 // restrictFileACL 收紧文件 ACL（Windows）：禁用继承，只保留当前用户与 SYSTEM。
@@ -278,7 +290,7 @@ func (h *Hub) Exec(serverID, command string, timeout time.Duration) (*Result, er
 	if timeout > 60*time.Second {
 		timeout = 60 * time.Second
 	}
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile, askpass := h.buildArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	cmd := exec.Command("ssh", append(args, cfg.User+"@"+cfg.Host, command)...)
@@ -286,6 +298,7 @@ func (h *Hub) Exec(serverID, command string, timeout time.Duration) (*Result, er
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	cmd.Env = append(os.Environ(), "LANG=C.UTF-8")
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -338,10 +351,11 @@ func (h *Hub) ListFiles(serverID, dir string) ([]FileEntry, error) {
 	if dir == "" {
 		dir = "/"
 	}
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile, askpass := h.buildArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	cmd := exec.Command("ssh", append(args, cfg.User+"@"+cfg.Host, "ls -la --time-style=long-iso "+shellQuote(dir))...)
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("列出目录失败")
@@ -408,10 +422,11 @@ func (h *Hub) Mkdir(serverID, dir string) error {
 	if cfg == nil {
 		return fmt.Errorf("该主机未配置 SSH 凭据")
 	}
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile, askpass := h.buildArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	cmd := exec.Command("ssh", append(args, cfg.User+"@"+cfg.Host, "mkdir", "-p", dir)...)
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -430,7 +445,7 @@ func (h *Hub) Download(serverID, remotePath string) (string, int64, error) {
 	if cfg == nil {
 		return "", 0, fmt.Errorf("该主机未配置 SSH 凭据")
 	}
-	args, keyFile := h.buildScpArgs(cfg)
+	args, keyFile, askpass := h.buildScpArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	dir := filepath.Join(h.dataDir, "ssh-downloads")
@@ -439,6 +454,7 @@ func (h *Hub) Download(serverID, remotePath string) (string, int64, error) {
 	}
 	local := filepath.Join(dir, randomHex(12)+"-"+filepath.Base(remotePath))
 	cmd := exec.Command("scp", append(args, cfg.User+"@"+cfg.Host+":"+remotePath, local)...)
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -462,10 +478,11 @@ func (h *Hub) Upload(serverID, localPath, remotePath string) error {
 	if cfg == nil {
 		return fmt.Errorf("该主机未配置 SSH 凭据")
 	}
-	args, keyFile := h.buildScpArgs(cfg)
+	args, keyFile, askpass := h.buildScpArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	cmd := exec.Command("scp", append(args, localPath, cfg.User+"@"+cfg.Host+":"+remotePath)...)
+	applyPasswordAuth(cmd, cfg.Password, askpass)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

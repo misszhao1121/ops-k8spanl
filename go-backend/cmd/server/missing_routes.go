@@ -212,8 +212,8 @@ func registerMissingRoutes(r *httpapiRouter) {
 			Host: host, User: trim(sc["user"], 120), Password: trim(sc["password"], 200),
 			KeyPath: trim(sc["keyPath"], 500),
 		}
-		if port, ok := sc["port"].(float64); ok {
-			cfg.Port = int(port)
+		if port := intOfField(sc["port"], 0); port > 0 {
+			cfg.Port = port
 		}
 		if cfg.Port == 0 {
 			cfg.Port = 22

@@ -367,8 +367,20 @@ func publicState() map[string]any {
 		createdAt = v
 	}
 	clusters := k8sClusterViews()
+	// 服务器记录里的 SSH 密码属于凭据，对外响应脱敏（保留 passwordSet 标记）
+	servers := make([]store.Row, 0, len(d.Servers))
+	for _, s := range d.Servers {
+		row := make(store.Row, len(s))
+		for k, v := range s {
+			row[k] = v
+		}
+		if c, ok := row["collect"].(map[string]any); ok {
+			row["collect"] = redactCollect(c)
+		}
+		servers = append(servers, row)
+	}
 	return map[string]any{
-		"servers":     d.Servers,
+		"servers":     servers,
 		"alerts":      d.Alerts,
 		"monitors":    d.Monitors,
 		"templates":   d.Templates,

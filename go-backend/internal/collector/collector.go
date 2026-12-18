@@ -82,14 +82,23 @@ func SSHProbe(cfg SSHConfig) Metrics {
 	}
 
 	args := []string{
-		"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+		"-o", "BatchMode=no", "-o", "StrictHostKeyChecking=no",
 		"-o", fmt.Sprintf("ConnectTimeout=%d", (cfg.ConnectTimeout+999)/1000),
 	}
 	if cfg.Port != 22 {
 		args = append(args, "-p", strconv.Itoa(cfg.Port))
 	}
 	tempKey := ""
-	if cfg.KeyContent != "" {
+	askpass := ""
+	// 密码优先：配置了密码就用密码认证，不使用私钥
+	if strings.TrimSpace(cfg.Password) != "" {
+		ap, err := prepareAskpass(os.TempDir(), cfg.Password)
+		if err != nil {
+			return Metrics{OK: false, Error: err.Error()}
+		}
+		askpass = ap
+		args = append(args, passwordArgs(cfg.Password)...)
+	} else if cfg.KeyContent != "" {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
 		tempKey = filepath.Join(os.TempDir(), "gx-sshkey-"+hex.EncodeToString(b)+".pem")
@@ -111,6 +120,7 @@ func SSHProbe(cfg SSHConfig) Metrics {
 
 	c := exec.Command("ssh", args...)
 	c.Env = append(os.Environ(), "LANG=C.UTF-8")
+	applyPasswordAuth(c, cfg.Password, askpass)
 	var outBuf, errBuf strings.Builder
 	c.Stdout = &outBuf
 	c.Stderr = &errBuf
