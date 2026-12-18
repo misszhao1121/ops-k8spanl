@@ -287,3 +287,4 @@
 .skill-hits svg{width:13px;height:13px;color:#f5a520}
 .skill-hit{background:#fff7e8;border:1px solid #ffe0a8;color:#8a5a00;border-radius:12px;padding:2px 9px;font-weight:700}
 .kw-tag{display:inline-block;background:#eef4ff;border:1px solid #dbe7fb;color:#41628f;border-radius:5px;padding:1px 7px;font-size:11px;margin:1px 2px 1px 0;white-space:nowrap}
+.user-pill{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;border:1px solid #dce6f5;color:#23476f;background:#f7faff;border-radius:999px;font-weight:700;white-space:nowrap;cursor:pointer}.user-pill:hover{border-color:#b9d0f3;background:#eef5ff}.user-avatar{width:28px;height:28px;border-radius:50%;background:#286fff;color:white;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none}.user-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;font-size:12px}
