@@ -490,6 +490,20 @@ func agentDeps(c *ctxT) agent.Deps {
 		Servers:  servers,
 		Alerts:   alerts,
 		Monitors: monitors,
+		// 巡检 / 拨测 / 备份（此前未接，工具只能报「未启用」）
+		RunInspection: func() []map[string]any {
+			return runInspection()
+		},
+		CheckMonitor: func(m map[string]any) map[string]any {
+			row := store.Row{}
+			for k, v := range m {
+				row[k] = v
+			}
+			return checkMonitor(row)
+		},
+		CreateBackup: func(name string) map[string]any {
+			return createBackup(name)
+		},
 		SearchSkills: func(q string, limit int) []skills.Match {
 			return skillEng.Search(q, limit)
 		},
@@ -509,6 +523,14 @@ func agentDeps(c *ctxT) agent.Deps {
 			logPlatform("llm", fmt.Sprintf(format, args...))
 		},
 	}
+
+	// 四个执行通道：Agent 命令执行 / SSH 命令执行 / 平台 API 调用 /
+	// Agent kuboard 资源列表（此前全部未注入，AI 助手只能查数据不会做事）
+	execFn, sshFn, callFn, kuboardFn := agentChannels(sessionCookie(c))
+	deps.AgentExec = execFn
+	deps.SSHExec = sshFn
+	deps.PlatformCall = callFn
+	deps.KuboardList = kuboardFn
 	return deps
 }
 

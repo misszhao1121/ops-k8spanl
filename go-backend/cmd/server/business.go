@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/guanxing/ops/internal/db"
@@ -517,37 +518,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 
 	// ---- 备份 ----
 	r.POST("/api/backups", func(c *ctxT) (any, error) {
-		id := makeID("backup")
-		backupDir := filepath.Join(cfg.DataDir, "backups")
-		if err := os.MkdirAll(backupDir, 0o755); err != nil {
-			return nil, httpapiErr(500, "备份目录创建失败")
-		}
-		metadata := store.Row{
-			"id": id, "createdAt": db.NowISO(),
-			"name": fmt.Sprintf("运维数据快照 %s", time.Now().Format("2006/01/02 15:04:05")),
-			"size": 0,
-		}
-		d.Lock()
-		snapshot := map[string]any{
-			"servers": toMaps(d.Servers), "alerts": toMaps(d.Alerts),
-			"monitors": toMaps(d.Monitors), "templates": toMaps(d.Templates),
-			"rules": toMaps(d.Rules), "settings": d.Settings,
-			"meta": map[string]any{"exportedAt": db.NowISO()},
-		}
-		d.Backups = append([]store.Row{metadata}, d.Backups...)
-		d.Unlock()
-
-		dest := filepath.Join(backupDir, id+".json")
-		payload, _ := marshalIndent(snapshot)
-		if err := os.WriteFile(dest, payload, 0o644); err != nil {
-			return nil, httpapiErr(500, "备份文件写入失败："+err.Error())
-		}
-		if st, err := os.Stat(dest); err == nil {
-			metadata["size"] = st.Size()
-		}
-		logPlatform("backup", "创建备份 "+id)
-		d.Persist()
-		return metadata, nil
+		return createBackup(""), nil
 	})
 
 	r.GET("/api/backups/:id/download", func(c *ctxT) (any, error) {
@@ -615,4 +586,49 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Persist()
 		return out, nil
 	})
+}
+
+// createBackup 创建运维数据快照备份，返回备份元信息。
+// 路由（POST /api/backups）与 Agent 的 create_backup 工具共用。
+func createBackup(name string) map[string]any {
+	id := makeID("backup")
+	backupDir := filepath.Join(cfg.DataDir, "backups")
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		logPlatform("backup", "备份目录创建失败："+err.Error())
+		return map[string]any{"ok": false, "error": "备份目录创建失败"}
+	}
+	label := strings.TrimSpace(name)
+	if label == "" {
+		label = fmt.Sprintf("运维数据快照 %s", time.Now().Format("2006/01/02 15:04:05"))
+	}
+	metadata := store.Row{
+		"id": id, "createdAt": db.NowISO(),
+		"name": label,
+		"size": 0,
+	}
+	d.Lock()
+	snapshot := map[string]any{
+		"servers": toMaps(d.Servers), "alerts": toMaps(d.Alerts),
+		"monitors": toMaps(d.Monitors), "templates": toMaps(d.Templates),
+		"rules": toMaps(d.Rules), "settings": d.Settings,
+		"meta": map[string]any{"exportedAt": db.NowISO()},
+	}
+	d.Backups = append([]store.Row{metadata}, d.Backups...)
+	d.Unlock()
+
+	dest := filepath.Join(backupDir, id+".json")
+	payload, _ := marshalIndent(snapshot)
+	if err := os.WriteFile(dest, payload, 0o644); err != nil {
+		logPlatform("backup", "备份文件写入失败："+err.Error())
+		return map[string]any{"ok": false, "error": "备份文件写入失败"}
+	}
+	if st, err := os.Stat(dest); err == nil {
+		metadata["size"] = st.Size()
+	}
+	logPlatform("backup", "创建备份 "+id)
+	d.Persist()
+	return map[string]any{
+		"ok": true, "id": id, "name": metadata["name"],
+		"createdAt": metadata["createdAt"], "size": metadata["size"],
+	}
 }

@@ -248,6 +248,13 @@ func SystemPrompt(servers, online, offline, alerts, monitors, agents, agentsOnli
 4. 危险命令（如 rm -rf /、shutdown、reboot）会被安全策略拒绝，不需要尝试。
 5. 给出最终回答时：先说明做了什么动作、结果如何，再给出建议。简洁、可执行，必要时给出命令示例。
 
+两种执行通道，不要混用：
+- ssh_exec：在已登记的服务器上执行（走 SSH）。参数 server 填服务器的名称、IP 或 id，
+  这类主机无需安装 Agent，适合已有 SSH 凭据的机器（列表里 collect.mode 为 ssh 的）。
+- agent_exec：在 Agent 节点上执行（Agent 主动上报的机器）。参数 agent_id 填
+  list_servers 返回的 agentId，需该节点在线。
+不确定用哪个时，先 list_servers 看目标主机的 agentId 与 collect.mode 再选。
+
 你可以操控整个平台（容器集群、Helm 应用、镜像仓库、采集、告警规则、模板、监控、备份、用户角色、变更审批等）：
 - 使用 call_api 调用平台接口；第一次接触某个模块时先调用 platform_api_catalog（可传 module 参数）查看该模块的接口和参数，不要凭猜测拼路径。
 - 上面列出的专用工具（list_servers、agent_exec、acknowledge_alert 等）是常用功能的快捷方式，优先使用；其余功能用 call_api。

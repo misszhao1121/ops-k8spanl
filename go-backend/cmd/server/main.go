@@ -93,6 +93,8 @@ func main() {
 	initRegistryHelm()
 
 	r := httpapi.NewRouter()
+	// Agent 的 call_api 工具需要进程内访问平台路由
+	platformRouter = r
 	registerRoutes(r)
 	registerBusinessRoutes(r)
 	registerPlatformRoutes(r)
