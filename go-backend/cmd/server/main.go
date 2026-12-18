@@ -86,6 +86,9 @@ func main() {
 	// 采集存储
 	initCollector()
 
+	// 数据库连接存储
+	initDatabase()
+
 	// K8S 集群接入
 	initK8s()
 
@@ -108,6 +111,7 @@ func main() {
 	registerHelmRoutes(r)
 	registerLLMRoutes(r)
 	registerMissingRoutes(r)
+	registerDatabaseRoutes(r)
 
 	// 主机采集定时器（复刻 Node server.js:1120）。
 	// 必须在 d 与 collectStore 初始化之后启动；内部先跑一轮让页面立即有数据。

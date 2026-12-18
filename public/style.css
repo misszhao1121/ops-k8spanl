@@ -295,3 +295,46 @@
 .skill-hit{background:#fff7e8;border:1px solid #ffe0a8;color:#8a5a00;border-radius:12px;padding:2px 9px;font-weight:700}
 .kw-tag{display:inline-block;background:#eef4ff;border:1px solid #dbe7fb;color:#41628f;border-radius:5px;padding:1px 7px;font-size:11px;margin:1px 2px 1px 0;white-space:nowrap}
 .user-pill{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;border:1px solid #dce6f5;color:#23476f;background:#f7faff;border-radius:999px;font-weight:700;white-space:nowrap;cursor:pointer}.user-pill:hover{border-color:#b9d0f3;background:#eef5ff}.user-avatar{width:28px;height:28px;border-radius:50%;background:#286fff;color:white;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none}.user-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+
+/* ===== 数据库工作台 ===== */
+.db-workbench{display:grid;grid-template-columns:225px 1fr 180px;gap:10px;min-height:640px}
+.db-sidebar,.db-aside{background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px;overflow:auto;max-height:760px}
+.db-main{display:flex;flex-direction:column;gap:10px;min-width:0}
+.db-side-title,.db-history-title{font-size:11px;color:#7b90ab;font-weight:800;margin-bottom:10px;padding-bottom:7px;border-bottom:1px solid #eaf0f8}
+.db-node{margin-bottom:4px}
+.db-node-head{display:flex;align-items:center;gap:5px;padding:6px 7px;border-radius:7px;cursor:pointer;font-size:12px;color:#2c4a72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-node-head:hover,.db-node-head.active{background:#eef5ff}
+.db-caret{color:#9db1c9;font-size:10px}
+.db-node-children{padding-left:12px;border-left:1px solid #e6eef9;margin-left:10px}
+.db-node-row{display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:6px;cursor:pointer;font-size:11px;color:#3c5878;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-node-row:hover{background:#f2f7ff;color:#1c5fd0}
+.db-node-row svg{width:13px;height:13px;flex:none;color:#8fa8c6}
+.db-empty{padding:18px 8px;text-align:center;color:#9db1c9;font-size:11px}
+.db-cols{margin-top:12px;border-top:1px solid #eaf0f8;padding-top:10px}
+.db-cols-title{font-size:11px;color:#7b90ab;font-weight:800;margin-bottom:7px}
+.db-col-row{display:flex;align-items:center;gap:6px;padding:4px 2px;font-size:11px;color:#4b6587;border-bottom:1px dashed #f0f4fa}
+.db-col-row b{color:#243f66;min-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-col-row span{color:#8ba0b9;font-size:10px}
+.db-col-row .badge{margin-left:auto}
+.db-editor-wrap,.db-results{background:#fff;border:1px solid #e2eaf5;border-radius:12px;overflow:hidden}
+.db-editor-bar{display:flex;align-items:center;gap:7px;padding:9px 11px;border-bottom:1px solid #eaf0f8;background:#fafcff;flex-wrap:wrap}
+.db-editor-hint{font-size:10px;color:#94a8c2;margin-left:auto}
+.db-editor{position:relative;height:210px;display:flex;background:#fffdf9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:20px;overflow:hidden}
+.db-line-numbers{flex:none;width:38px;padding:8px 6px 8px 0;text-align:right;color:#a9bcd4;background:#f7faff;border-right:1px solid #e6eef9;white-space:pre;overflow:hidden;user-select:none}
+.db-editor textarea,.db-editor .db-highlight{flex:1;margin:0;padding:8px 10px;border:0;outline:0;resize:none;background:transparent;font:inherit;line-height:20px;white-space:pre;overflow:auto;tab-size:2}
+.db-editor textarea{position:relative;z-index:2;color:transparent;caret-color:#1b4fa0}
+.db-editor .db-highlight{position:absolute;left:38px;right:0;top:0;bottom:0;pointer-events:none;color:#243f66;z-index:1}
+.sql-kw{color:#1b62c9;font-weight:800}
+.db-result-head{display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid #eaf0f8;background:#fafcff;font-size:12px}
+.db-result-head b{color:#1b8a5a}
+.db-result-head span{color:#8ba0b9;font-size:11px}
+.db-result-head .button{margin-left:auto}
+.db-result-scroll{max-height:420px;overflow:auto}
+.db-result-table{font-size:11px}
+.db-result-table th,.db-result-table td{white-space:nowrap;padding:8px 10px}
+.db-rownum{color:#a9bcd4;width:34px;text-align:right}
+.db-col-type{display:block;font-size:9px;color:#9db1c9;font-weight:400}
+.db-null{color:#b9c7d8;font-style:italic}
+.db-history-row{padding:6px 7px;border-radius:6px;cursor:pointer;font-size:10px;color:#4b6587;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Consolas,monospace}
+.db-history-row:hover{background:#f2f7ff;color:#1c5fd0}
+@media(max-width:1200px){.db-workbench{grid-template-columns:200px 1fr}.db-aside{display:none}}

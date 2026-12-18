@@ -1,0 +1,171 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/guanxing/ops/internal/dbconn"
+)
+
+var dbConnStore *dbconn.Store
+
+// initDatabase 初始化数据库连接存储。
+func initDatabase() {
+	dbConnStore = dbconn.NewStore(cfg.DataDir)
+}
+
+// registerDatabaseRoutes 注册数据库连接管理相关路由。
+func registerDatabaseRoutes(r *httpapiRouter) {
+	// 支持的数据库类型
+	r.GET("/api/database/kinds", func(c *ctxT) (any, error) {
+		return map[string]any{"kinds": dbconn.Kinds()}, nil
+	})
+
+	// 连接列表（脱敏）
+	r.GET("/api/database/connections", func(c *ctxT) (any, error) {
+		return map[string]any{"connections": dbConnStore.List()}, nil
+	})
+
+	// 新增连接
+	r.POST("/api/database/connections", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		conn, err := connFromBody(body, "")
+		if err != nil {
+			return nil, err
+		}
+		saved, err := dbConnStore.Add(conn)
+		if err != nil {
+			return nil, httpapiErr(500, err.Error())
+		}
+		logPlatform("database", fmt.Sprintf("新增数据库连接 %s（%s）", saved.Name, saved.Kind))
+		return map[string]any{"ok": true, "connection": saved.Public()}, nil
+	})
+
+	// 更新连接
+	r.PUT("/api/database/connections/:id", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		updated, err := dbConnStore.Update(c.Params["id"], body)
+		if err != nil {
+			return nil, notFound(err.Error())
+		}
+		logPlatform("database", "修改数据库连接 "+updated.Name)
+		return map[string]any{"ok": true, "connection": updated.Public()}, nil
+	})
+
+	// 删除连接
+	r.DELETE("/api/database/connections/:id", func(c *ctxT) (any, error) {
+		if !dbConnStore.Remove(c.Params["id"]) {
+			return nil, notFound("数据库连接不存在")
+		}
+		logPlatform("database", "删除数据库连接 "+c.Params["id"])
+		return map[string]any{"ok": true}, nil
+	})
+
+	// 测试连接
+	r.POST("/api/database/connections/:id/test", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		db, err := conn.Open()
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		defer db.Close()
+		return map[string]any{"ok": true, "message": "连接成功"}, nil
+	})
+
+	// 执行 SQL（查询或写操作）
+	r.POST("/api/database/connections/:id/query", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		sqlText := trim(body["sql"], dbconn.MaxSQLLen)
+		if sqlText == "" {
+			return nil, badRequest("SQL 语句不能为空")
+		}
+		res, err := dbconn.Query(conn, sqlText)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		if res.IsMutation {
+			logPlatform("database", fmt.Sprintf("执行 SQL（%s）：%s", conn.Name,
+				truncateForLog(sqlText, 120)))
+		}
+		return map[string]any{"ok": true, "result": res}, nil
+	})
+
+	// 元数据浏览（databases / tables / columns / indexes）
+	r.GET("/api/database/connections/:id/meta", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		object := trim(c.Request.URL.Query().Get("object"), 40)
+		if object == "" {
+			return nil, badRequest("缺少 object 参数")
+		}
+		schema := trim(c.Request.URL.Query().Get("schema"), 200)
+		table := trim(c.Request.URL.Query().Get("table"), 200)
+		res, err := dbconn.Meta(conn, object, schema, table)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"ok": true, "data": res}, nil
+	})
+}
+
+// connFromBody 从请求体构造连接配置。
+func connFromBody(body map[string]any, id string) (dbconn.Conn, error) {
+	name := trim(body["name"], 80)
+	if name == "" {
+		return dbconn.Conn{}, badRequest("请填写连接名称")
+	}
+	kind := dbconn.Kind(strings.ToLower(trim(body["kind"], 30)))
+	valid := false
+	for _, k := range dbconn.Kinds() {
+		if string(kind) == fmt.Sprint(k["kind"]) {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return dbconn.Conn{}, badRequest("不支持的数据库类型")
+	}
+	conn := dbconn.Conn{
+		ID: id, Name: name, Kind: kind,
+		Host: trim(body["host"], 300),
+		Port: intOfField(body["port"], 0),
+		Database: trim(body["database"], 200),
+		Username: trim(body["username"], 200),
+		Password: trim(body["password"], 500),
+		FilePath: trim(body["filePath"], 500),
+		ServiceName: trim(body["serviceName"], 200),
+		Options: trim(body["options"], 500),
+		Remark: trim(body["remark"], 500),
+	}
+	if kind != dbconn.KindSQLite && conn.Host == "" {
+		return dbconn.Conn{}, badRequest("请填写主机地址")
+	}
+	return conn, nil
+}
+
+// truncateForLog 截断日志文本。
+func truncateForLog(s string, n int) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " ")
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

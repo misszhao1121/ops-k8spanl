@@ -1,0 +1,498 @@
+package dbconn
+
+// query.go — SQL 执行、元数据浏览与常用操作。
+//
+// 安全约束：
+//   - 查询结果默认最多返回 MaxRows 行，防止大结果集撑爆 32 位进程内存
+//   - SQL 语句限制最大长度，超时由 context 控制
+//   - 写操作（INSERT/UPDATE/DELETE/DDL）与查询走同一执行入口，
+//     由上层路由根据语句类型决定是否记录审计
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+)
+
+const (
+	// MaxRows 单次查询返回的最大行数。
+	MaxRows = 1000
+	// MaxSQLLen SQL 语句最大长度。
+	MaxSQLLen = 100000
+	// QueryTimeout 单条 SQL 执行超时。
+	QueryTimeout = 60 * time.Second
+)
+
+// Column 是结果集的一列元信息。
+type Column struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// QueryResult 是一次 SQL 执行的结果。
+type QueryResult struct {
+	Columns    []Column `json:"columns"`
+	Rows       [][]any  `json:"rows"`
+	RowCount   int      `json:"rowCount"`
+	Truncated  bool     `json:"truncated"`
+	ElapsedMs  int64    `json:"elapsedMs"`
+	Statement  string   `json:"statement"`
+	IsMutation bool     `json:"isMutation"`
+	RowsAffected int64  `json:"rowsAffected,omitempty"`
+}
+
+// Query 执行一条 SQL（查询或写操作统一入口）。
+func Query(conn *Conn, statement string) (*QueryResult, error) {
+	statement = strings.TrimSpace(statement)
+	if statement == "" {
+		return nil, fmt.Errorf("SQL 语句不能为空")
+	}
+	if len(statement) > MaxSQLLen {
+		return nil, fmt.Errorf("SQL 语句过长（上限 %d 字符）", MaxSQLLen)
+	}
+
+	db, err := conn.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), QueryTimeout)
+	defer cancel()
+
+	start := time.Now()
+	res := &QueryResult{Columns: []Column{}, Rows: [][]any{}, Statement: statement,
+		IsMutation: isMutation(statement)}
+
+	if res.IsMutation {
+		r, err := db.ExecContext(ctx, statement)
+		if err != nil {
+			return nil, err
+		}
+		if affected, e := r.RowsAffected(); e == nil {
+			res.RowsAffected = affected
+		}
+		res.ElapsedMs = time.Since(start).Milliseconds()
+		return res, nil
+	}
+
+	rows, err := db.QueryContext(ctx, statement)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	types, _ := rows.ColumnTypes()
+	for i, name := range cols {
+		c := Column{Name: name}
+		if i < len(types) && types[i] != nil {
+			c.Type = types[i].DatabaseTypeName()
+		}
+		res.Columns = append(res.Columns, c)
+	}
+
+	for rows.Next() {
+		if len(res.Rows) >= MaxRows {
+			res.Truncated = true
+			break
+		}
+		raw := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range raw {
+			ptrs[i] = &raw[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		res.Rows = append(res.Rows, normalizeRow(raw))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	res.RowCount = len(res.Rows)
+	res.ElapsedMs = time.Since(start).Milliseconds()
+	return res, nil
+}
+
+// normalizeRow 把驱动返回的字节/数值等转成可 JSON 序列化的值。
+func normalizeRow(raw []any) []any {
+	out := make([]any, len(raw))
+	for i, v := range raw {
+		switch x := v.(type) {
+		case []byte:
+			// 尽量按 UTF-8 文本返回，二进制保留 base64（交给 json 处理）
+			s := string(x)
+			if isPrintable(s) {
+				out[i] = s
+			} else {
+				out[i] = x
+			}
+		case time.Time:
+			out[i] = x.Format("2006-01-02T15:04:05Z07:00")
+		case nil:
+			out[i] = nil
+		default:
+			out[i] = v
+		}
+	}
+	return out
+}
+
+func isPrintable(s string) bool {
+	for _, r := range s {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+func isMutation(sqlText string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(sqlText))
+	for _, kw := range []string{"INSERT ", "UPDATE ", "DELETE ", "CREATE ", "ALTER ", "DROP ", "TRUNCATE ", "REPLACE ", "GRANT ", "REVOKE "} {
+		if strings.HasPrefix(upper, kw) {
+			return true
+		}
+	}
+	// WITH ... INSERT/UPDATE/DELETE
+	if strings.HasPrefix(upper, "WITH ") {
+		for _, kw := range []string{"INSERT ", "UPDATE ", "DELETE "} {
+			if strings.Contains(upper, " "+kw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// --- 元数据浏览 ---
+
+// TableInfo 是一张表的信息。
+type TableInfo struct {
+	Name    string `json:"name"`
+	Schema  string `json:"schema,omitempty"`
+	Type    string `json:"type"` // TABLE / VIEW
+	Rows    int64  `json:"rows,omitempty"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// ColumnInfo 是一列的信息。
+type ColumnInfo struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Nullable   bool   `json:"nullable"`
+	Default    string `json:"default,omitempty"`
+	PrimaryKey bool   `json:"primaryKey"`
+	Comment    string `json:"comment,omitempty"`
+}
+
+// IndexInfo 是一个索引的信息。
+type IndexInfo struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+}
+
+// Meta 返回数据库元数据（库/表/列/索引）。
+func Meta(conn *Conn, object, schema, table string) (any, error) {
+	db, err := conn.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), QueryTimeout)
+	defer cancel()
+
+	switch object {
+	case "databases":
+		return listDatabases(ctx, db, conn.Kind)
+	case "tables":
+		return listTables(ctx, db, conn.Kind, schema)
+	case "columns":
+		if table == "" {
+			return nil, fmt.Errorf("缺少表名")
+		}
+		return listColumns(ctx, db, conn.Kind, schema, table)
+	case "indexes":
+		if table == "" {
+			return nil, fmt.Errorf("缺少表名")
+		}
+		return listIndexes(ctx, db, conn.Kind, schema, table)
+	default:
+		return nil, fmt.Errorf("不支持的元数据对象：%s", object)
+	}
+}
+
+func listDatabases(ctx context.Context, db *sql.DB, kind Kind) (any, error) {
+	var q string
+	switch kind {
+	case KindMySQL:
+		q = "SHOW DATABASES"
+	case KindPostgres:
+		q = "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname"
+	case KindSQLServer:
+		q = "SELECT name FROM sys.databases ORDER BY name"
+	case KindOracle:
+		q = "SELECT username FROM all_users ORDER BY username"
+	case KindSQLite:
+		return map[string]any{"databases": []string{"main"}}, nil
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			out = append(out, name)
+		}
+	}
+	return map[string]any{"databases": out}, nil
+}
+
+func listTables(ctx context.Context, db *sql.DB, kind Kind, schema string) (any, error) {
+	var q string
+	var args []any
+	switch kind {
+	case KindMySQL:
+		dbName := schema
+		if dbName == "" {
+			// 用当前库
+			q = "SHOW FULL TABLES"
+		} else {
+			q = "SHOW FULL TABLES FROM `" + escapeIdent(dbName) + "`"
+		}
+	case KindPostgres:
+		q = `SELECT schemaname, tablename, 'TABLE' FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')`
+		if schema != "" {
+			q += " AND schemaname = $1"
+			args = append(args, schema)
+		}
+		q += " UNION ALL SELECT schemaname, viewname, 'VIEW' FROM pg_views WHERE schemaname NOT IN ('pg_catalog','information_schema')"
+		if schema != "" {
+			q += " AND schemaname = $1"
+		}
+		q += " ORDER BY 1,2"
+	case KindSQLServer:
+		q = "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME"
+	case KindOracle:
+		q = "SELECT owner, table_name, 'TABLE' FROM all_tables ORDER BY owner, table_name"
+	case KindSQLite:
+		q = "SELECT name, 'TABLE' FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' UNION ALL SELECT name, 'VIEW' FROM sqlite_master WHERE type='view' ORDER BY name"
+	}
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TableInfo{}
+	for rows.Next() {
+		var t TableInfo
+		switch kind {
+		case KindMySQL:
+			var name, typ string
+			if err := rows.Scan(&name, &typ); err == nil {
+				t.Name = name
+				t.Schema = schema
+				if strings.Contains(strings.ToLower(typ), "view") {
+					t.Type = "VIEW"
+				} else {
+					t.Type = "TABLE"
+				}
+			}
+		case KindSQLite:
+			var name, typ string
+			if err := rows.Scan(&name, &typ); err == nil {
+				t.Name = name
+				t.Type = typ
+			}
+		default:
+			var a, b, c string
+			if err := rows.Scan(&a, &b, &c); err == nil {
+				t.Schema = a
+				t.Name = b
+				t.Type = strings.TrimSpace(c)
+			}
+		}
+		if t.Name != "" {
+			out = append(out, t)
+		}
+	}
+	return map[string]any{"tables": out}, nil
+}
+
+func listColumns(ctx context.Context, db *sql.DB, kind Kind, schema, table string) (any, error) {
+	var q string
+	var args []any
+	switch kind {
+	case KindMySQL:
+		q = "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ?"
+		args = append(args, table)
+		if schema != "" {
+			q += " AND TABLE_SCHEMA = ?"
+			args = append(args, schema)
+		}
+		q += " ORDER BY ORDINAL_POSITION"
+	case KindPostgres:
+		q = `SELECT column_name, data_type, is_nullable, column_default, '' FROM information_schema.columns WHERE table_name = $1`
+		args = append(args, table)
+		if schema != "" {
+			q += " AND table_schema = $2"
+			args = append(args, schema)
+		}
+		q += " ORDER BY ordinal_position"
+	case KindSQLServer:
+		q = `SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, '' FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ?`
+		args = append(args, table)
+		if schema != "" {
+			q += " AND TABLE_SCHEMA = ?"
+			args = append(args, schema)
+		}
+		q += " ORDER BY ORDINAL_POSITION"
+	case KindOracle:
+		q = `SELECT column_name, data_type, nullable, data_default, '' FROM all_tab_columns WHERE table_name = upper(:1)`
+		args = append(args, table)
+		if schema != "" {
+			q += " AND owner = upper(:2)"
+			args = append(args, schema)
+		}
+		q += " ORDER BY column_id"
+	case KindSQLite:
+		q = "PRAGMA table_info(`" + escapeIdent(table) + "`)"
+	}
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ColumnInfo{}
+	for rows.Next() {
+		var c ColumnInfo
+		switch kind {
+		case KindSQLite:
+			var cid int
+			var name, typ string
+			var notnull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err == nil {
+				c.Name = name
+				c.Type = typ
+				c.Nullable = notnull == 0
+				c.PrimaryKey = pk > 0
+				if dflt.Valid {
+					c.Default = dflt.String
+				}
+			}
+		default:
+			var nullable, comment string
+			var dv sql.NullString
+			if err := rows.Scan(&c.Name, &c.Type, &nullable, &dv, &comment); err == nil {
+				c.Nullable = strings.EqualFold(nullable, "YES") || nullable == "Y"
+				if dv.Valid {
+					c.Default = dv.String
+				}
+				c.Comment = comment
+			}
+		}
+		if c.Name != "" {
+			out = append(out, c)
+		}
+	}
+	return map[string]any{"columns": out}, nil
+}
+
+func listIndexes(ctx context.Context, db *sql.DB, kind Kind, schema, table string) (any, error) {
+	var q string
+	var args []any
+	switch kind {
+	case KindMySQL:
+		q = "SHOW INDEX FROM `" + escapeIdent(table) + "`"
+	case KindPostgres:
+		q = `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = $1`
+		args = append(args, table)
+		if schema != "" {
+			q += " AND schemaname = $2"
+			args = append(args, schema)
+		}
+	case KindSQLServer:
+		q = `SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name IS NOT NULL`
+		args = append(args, table)
+	case KindOracle:
+		q = `SELECT index_name FROM all_indexes WHERE table_name = upper(:1)`
+		args = append(args, table)
+	case KindSQLite:
+		q = "PRAGMA index_list(`" + escapeIdent(table) + "`)"
+	}
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IndexInfo{}
+	for rows.Next() {
+		var idx IndexInfo
+		switch kind {
+		case KindMySQL:
+			// SHOW INDEX 列较多，用通用扫描
+			cols, _ := rows.Columns()
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err == nil {
+				get := func(name string) string {
+					for j, c := range cols {
+						if strings.EqualFold(c, name) && vals[j] != nil {
+							return fmt.Sprint(vals[j])
+						}
+					}
+					return ""
+				}
+				idx.Name = get("Key_name")
+				idx.Columns = []string{get("Column_name")}
+				idx.Unique = get("Non_unique") == "0"
+			}
+		case KindPostgres:
+			var name, def string
+			if err := rows.Scan(&name, &def); err == nil {
+				idx.Name = name
+				idx.Unique = strings.Contains(strings.ToUpper(def), "UNIQUE")
+				// 从定义里粗提列名
+				if i := strings.Index(strings.ToUpper(def), "("); i >= 0 {
+					if j := strings.Index(def[i:], ")"); j > 0 {
+						idx.Columns = []string{strings.TrimSpace(def[i+1 : i+j])}
+					}
+				}
+			}
+		case KindSQLite:
+			var seq, name, unique, origin, partial string
+			if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err == nil {
+				idx.Name = name
+				idx.Unique = unique == "1"
+			}
+		default:
+			var name string
+			if err := rows.Scan(&name); err == nil {
+				idx.Name = name
+			}
+		}
+		if idx.Name != "" {
+			out = append(out, idx)
+		}
+	}
+	return map[string]any{"indexes": out}, nil
+}
+
+func escapeIdent(s string) string {
+	return strings.ReplaceAll(s, "`", "``")
+}
