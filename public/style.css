@@ -272,6 +272,13 @@
 /* Agent 步骤 */
 .agent-steps{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
 .agent-steps-title{font-size:11px;color:#6e88a6;font-weight:750;margin-bottom:2px;display:flex;align-items:center;gap:6px}
+.agent-steps-fold{margin-bottom:9px}
+.agent-steps-fold summary{cursor:pointer;list-style:none;user-select:none;padding:5px 8px;background:#f6f9fe;border:1px solid #e3ecf8;border-radius:8px;transition:background .12s,border-color .12s}
+.agent-steps-fold summary::-webkit-details-marker{display:none}
+.agent-steps-fold summary:hover{background:#eef5ff;border-color:#bcd4f8}
+.agent-steps-fold[open] summary{margin-bottom:7px;border-radius:8px 8px 0 0;border-bottom-color:transparent}
+.agent-steps-hint{color:#9db1c9;font-weight:400;margin-left:4px}
+.agent-steps-fold[open] .agent-steps-hint{display:none}
 .agent-step{display:flex;align-items:baseline;gap:7px;background:#f6f9fe;border:1px solid #e3ecf8;border-radius:8px;padding:6px 9px;font-size:11px;flex-wrap:wrap}
 .agent-step b{color:#2875ff;font-weight:800}
 .agent-step.err b{color:#ed4258}

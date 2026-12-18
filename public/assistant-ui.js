@@ -136,7 +136,7 @@ async function assistantPage() {
       <div class="chat-avatar">${m.role === 'user' ? '你' : '✦'}</div>
       <div class="chat-bubble ${m.role}">
         ${skillHtml}
-        ${stepsHtml ? `<div class="agent-steps"><div class="agent-steps-title">${I('terminal')} 已执行 ${(m.steps || []).length} 个操作</div>${stepsHtml}</div>` : ''}
+        ${stepsHtml ? `<details class="agent-steps-fold"><summary class="agent-steps-title">${I('terminal')} 已执行 ${(m.steps || []).length} 个操作<span class="agent-steps-hint">（点击展开过程）</span></summary><div class="agent-steps">${stepsHtml}</div></details>` : ''}
         ${body}
       </div>
     </div>`;
