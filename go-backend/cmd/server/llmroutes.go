@@ -309,8 +309,9 @@ func registerLLMRoutes(r *httpapiRouter) {
 		}
 		messages := []llm.Message{
 			{Role: "system", Content: fmt.Sprintf("你是一名运维助手，基于以下平台数据作答。当前有 %d 台服务器、%d 项服务监控、%d 条待处理告警。回答要简洁、可操作，优先给出具体命令或检查步骤。", len(d.Servers), len(d.Monitors), countOpenAlerts())},
-			{Role: "user", Content: q},
 		}
+		messages = append(messages, parseChatHistory(body)...)
+		messages = append(messages, llm.Message{Role: "user", Content: q})
 		answer, err := llmClient.ChatComplete(p, messages, nil)
 		if err != nil {
 			logPlatform("llm", fmt.Sprintf("大模型 %s 调用失败：%v", p.Name, err))
@@ -354,8 +355,9 @@ func registerLLMRoutes(r *httpapiRouter) {
 		}
 		messages := []llm.Message{
 			{Role: "system", Content: fmt.Sprintf("你是一名运维助手，基于平台数据作答。当前有 %d 台服务器、%d 项服务监控、%d 条待处理告警。回答要简洁、可操作，优先给出具体命令或检查步骤。", len(d.Servers), len(d.Monitors), countOpenAlerts())},
-			{Role: "user", Content: q},
 		}
+		messages = append(messages, parseChatHistory(body)...)
+		messages = append(messages, llm.Message{Role: "user", Content: q})
 		extra, _ := body["extra"].(map[string]any)
 		err = llmClient.Stream(p, messages, extra, "", func(delta string) error {
 			emit(map[string]any{"text": delta, "provider": p.Name})
@@ -386,7 +388,8 @@ func registerLLMRoutes(r *httpapiRouter) {
 				"finish_reason": "builtin",
 			}, nil
 		}
-		runner := &agent.Runner{Client: llmClient, Provider: p, Deps: agentDeps(c)}
+		runner := &agent.Runner{Client: llmClient, Provider: p, Deps: agentDeps(c),
+			History: parseChatHistory(body)}
 		res, err := runner.Run(q, nil)
 		if err != nil {
 			logPlatform("llm", fmt.Sprintf("Agent 任务异常：%v", err))
@@ -426,7 +429,8 @@ func registerLLMRoutes(r *httpapiRouter) {
 		w.WriteHeader(200)
 		flusher, _ := w.(http.Flusher)
 
-		runner := &agent.Runner{Client: llmClient, Provider: p, Deps: agentDeps(c)}
+		runner := &agent.Runner{Client: llmClient, Provider: p, Deps: agentDeps(c),
+			History: parseChatHistory(body)}
 		var mu = make(chan struct{}, 1)
 		mu <- struct{}{}
 		onEvent := func(e agent.Event) {
@@ -532,6 +536,48 @@ func agentDeps(c *ctxT) agent.Deps {
 	deps.PlatformCall = callFn
 	deps.KuboardList = kuboardFn
 	return deps
+}
+
+// parseChatHistory 从请求体解析历史对话。
+//
+// 前端传 {history:[{role:'user'|'assistant', text:'...'}]}，
+// 这里转成 llm.Message 并做安全约束：
+//   - 只认 user/assistant 角色（忽略 system，避免注入伪造系统提示）
+//   - 最多保留 MaxHistoryRounds 轮（16 条消息），防止挤占工具调用空间
+//   - 单条截断到 2000 字符
+const MaxHistoryRounds = 16
+
+func parseChatHistory(body map[string]any) []llm.Message {
+	raw, ok := body["history"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	// 只取最近 N 条
+	start := 0
+	if len(raw) > MaxHistoryRounds {
+		start = len(raw) - MaxHistoryRounds
+	}
+	out := make([]llm.Message, 0, len(raw)-start)
+	for _, item := range raw[start:] {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		role := strings.ToLower(trim(m["role"], 20))
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		text := trim(m["text"], 2000)
+		if text == "" {
+			// 兼容 {content:...} 格式
+			text = trim(m["content"], 2000)
+		}
+		if text == "" {
+			continue
+		}
+		out = append(out, llm.Message{Role: role, Content: text})
+	}
+	return out
 }
 
 // countOpenAlerts 统计待处理告警数。

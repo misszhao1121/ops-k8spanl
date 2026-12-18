@@ -171,6 +171,7 @@ async function assistantPage() {
             <span class="switch-track"><span class="switch-knob"></span></span>
             <span class="switch-label">Agent 执行</span>
           </label>
+          <button class="button small" data-action="chat-clear" title="清空多轮上下文">清空对话</button>
         </div>
 
         ${ASSISTANT.state.agentMode && hasLLM ? `<div class="ai-notice warn">⚠ Agent 模式已开启：大模型可执行命令、修改平台配置（危险命令被拦截，全部操作写入审计日志）</div>` : ''}
@@ -215,6 +216,11 @@ async function sendChat(question) {
   if (sendBtn) sendBtn.disabled = true;
   if (input) input.disabled = true;
 
+  // 历史上下文：只取最近 16 条，bot 映射为 assistant；不含当前问题与占位消息
+  const history = ui.chat.filter(m => (m.role === 'user' || m.role === 'bot') && m.text && m.text !== '正在思考…')
+    .slice(-16)
+    .map(m => ({ role: m.role === 'bot' ? 'assistant' : 'user', text: String(m.text).slice(0, 2000) }));
+
   ui.chat.push({ role: 'user', text: q });
   const placeholder = { role: 'bot', text: '正在思考…' };
   ui.chat.push(placeholder);
@@ -224,7 +230,7 @@ async function sendChat(question) {
   const agentMode = ASSISTANT.state.agentMode && ASSISTANT.state.hasLLM;
   try {
     if (agentMode) {
-      const r = await api('/llm/agent', 'POST', { question: q });
+      const r = await api('/llm/agent', 'POST', { question: q, history });
       const i = ui.chat.indexOf(placeholder);
       if (i >= 0) ui.chat.splice(i, 1);
       ui.chat.push({ role: 'bot', text: r.answer, steps: r.steps || [], skills: r.skills || [] });
@@ -232,7 +238,7 @@ async function sendChat(question) {
       else if (r.finish_reason === 'error') { ASSISTANT.state.notice = `Agent 调用失败：${r.error || '未知错误'}`; ASSISTANT.state.noticeKind = 'error'; }
       else if (r.finish_reason === 'timeout') { ASSISTANT.state.notice = 'Agent 执行超时（超过 300 秒），已展示已完成的操作步骤。'; ASSISTANT.state.noticeKind = 'warn'; }
     } else {
-      const r = await api('/llm/chat', 'POST', { question: q });
+      const r = await api('/llm/chat', 'POST', { question: q, history });
       const i = ui.chat.indexOf(placeholder);
       if (i >= 0) ui.chat.splice(i, 1);
       ui.chat.push({ role: 'bot', text: r.answer });
@@ -301,6 +307,14 @@ document.addEventListener('change', (e) => {
 
 /* 快捷指令 */
 document.addEventListener('click', async (e) => {
+  const clearBtn = e.target.closest('[data-action="chat-clear"]');
+  if (clearBtn) {
+    ui.chat = [];
+    render();
+    scrollChat();
+    toast('对话上下文已清空');
+    return;
+  }
   const el = e.target.closest('[data-action="chat-prompt"]');
   if (!el || ASSISTANT.state.sending) return;
   await sendChat(el.dataset.text);

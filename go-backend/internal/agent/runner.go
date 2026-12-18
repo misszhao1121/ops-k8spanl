@@ -51,6 +51,9 @@ type Runner struct {
 	Client   *llm.Client
 	Provider llm.Provider
 	Deps     Deps
+	// History 是历史对话（最近 N 轮），在 system 之后、当前问题之前注入，
+	// 让模型能理解「它」「刚才」等指代。由主程序从请求体解析。
+	History []llm.Message
 	// executed 记录已执行的工具调用（供 save_skill 自动提取步骤）。
 	executed []Step
 	// cache 缓存同轮内重复的工具调用结果。
@@ -132,8 +135,14 @@ func (r *Runner) Run(question string, onEvent func(Event)) (*Result, error) {
 
 	messages := []llm.Message{
 		{Role: "system", Content: system},
-		{Role: "user", Content: question},
 	}
+	// 历史对话插入到 system 之后、当前问题之前（仅 user/assistant，不含工具消息）
+	for _, h := range r.History {
+		if (h.Role == "user" || h.Role == "assistant") && strings.TrimSpace(h.Content) != "" {
+			messages = append(messages, llm.Message{Role: h.Role, Content: h.Content})
+		}
+	}
+	messages = append(messages, llm.Message{Role: "user", Content: question})
 
 	answer := ""
 	finishReason := "stop"
