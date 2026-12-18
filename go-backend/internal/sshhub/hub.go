@@ -214,6 +214,19 @@ func (h *Hub) buildArgs(cfg *Config) ([]string, string) {
 	return args, keyFile
 }
 
+// buildScpArgs 构建 scp 参数。scp 的端口选项是大写 -P（小写 -p 是
+// "保留文件时间"），直接复用 buildArgs 会把参数解析错位导致认证失败，
+// 这里显式转换。
+func (h *Hub) buildScpArgs(cfg *Config) ([]string, string) {
+	args, keyFile := h.buildArgs(cfg)
+	for i, a := range args {
+		if a == "-p" {
+			args[i] = "-P"
+		}
+	}
+	return args, keyFile
+}
+
 // restrictFileACL 收紧文件 ACL（Windows）：禁用继承，只保留当前用户与 SYSTEM。
 // OpenSSH 要求私钥文件不能被其他用户读取，POSIX 权限位在 NTFS 上不生效。
 func restrictFileACL(path string) error {
@@ -417,7 +430,7 @@ func (h *Hub) Download(serverID, remotePath string) (string, int64, error) {
 	if cfg == nil {
 		return "", 0, fmt.Errorf("该主机未配置 SSH 凭据")
 	}
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile := h.buildScpArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	dir := filepath.Join(h.dataDir, "ssh-downloads")
@@ -449,7 +462,7 @@ func (h *Hub) Upload(serverID, localPath, remotePath string) error {
 	if cfg == nil {
 		return fmt.Errorf("该主机未配置 SSH 凭据")
 	}
-	args, keyFile := h.buildArgs(cfg)
+	args, keyFile := h.buildScpArgs(cfg)
 	defer h.cleanupKey(keyFile)
 
 	cmd := exec.Command("scp", append(args, localPath, cfg.User+"@"+cfg.Host+":"+remotePath)...)

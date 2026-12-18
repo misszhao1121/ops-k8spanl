@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"time"
 
@@ -74,7 +75,18 @@ func registerCollectorRoutes(r *httpapiRouter) {
 			return nil, badRequest("JSON 格式错误")
 		}
 		name := trim(body["name"], 120)
+		// 兼容两种入参：粘贴内容走 content，文件上传走 base64（前端
+		// collector-ui.js 的两种提交方式）。
 		content := trim(body["content"], 20000)
+		if content == "" {
+			if b64 := trim(body["base64"], 200000); b64 != "" {
+				decoded, derr := base64.StdEncoding.DecodeString(b64)
+				if derr != nil {
+					return nil, badRequest("base64 内容解码失败")
+				}
+				content = string(decoded)
+			}
+		}
 		if name == "" || content == "" {
 			return nil, badRequest("密钥名称与内容必填")
 		}

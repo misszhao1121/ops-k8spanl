@@ -2,8 +2,13 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"sync"
+	"strings"
 	"time"
 
 	"github.com/guanxing/ops/internal/agent"
@@ -19,6 +24,49 @@ func initSSHHub() {
 		defer d.Unlock()
 		return toMaps(d.Servers)
 	})
+}
+
+// sshDownload 是一条临时下载令牌（对应 Node 版 dlMap，5 分钟有效）。
+type sshDownload struct {
+	Path     string
+	Filename string
+	Size     int64
+	Expires  time.Time
+}
+
+// sshDownloadTokens 保存下载令牌并自动清理过期项。
+type sshDownloadTokens struct {
+	mu sync.Mutex
+	m  map[string]sshDownload
+}
+
+var downloadTokenStore = &sshDownloadTokens{m: map[string]sshDownload{}}
+
+func (t *sshDownloadTokens) set(id string, rec sshDownload) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	for k, v := range t.m {
+		if now.After(v.Expires) {
+			delete(t.m, k)
+		}
+	}
+	t.m[id] = rec
+}
+
+func (t *sshDownloadTokens) get(id string) *sshDownload {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec, ok := t.m[id]
+	if !ok {
+		return nil
+	}
+	if time.Now().After(rec.Expires) {
+		delete(t.m, id)
+		return nil
+	}
+	out := rec
+	return &out
 }
 
 // registerSSHRoutes 注册 SSH 相关路由。
@@ -136,30 +184,88 @@ func registerSSHRoutes(r *httpapiRouter) {
 		if err != nil {
 			return nil, httpapiErr(502, err.Error())
 		}
+		// 返回临时下载链接（5 分钟有效），避免把二进制塞进 JSON，
+		// 与前端期望的 blobUrl 协议一致（Node 版同此设计）。
+		dlID := makeID("dl")
+		downloadTokenStore.set(dlID, sshDownload{Path: local, Filename: filepath.Base(remotePath), Size: size, Expires: time.Now().Add(5 * time.Minute)})
 		return map[string]any{
-			"ok": true, "path": local, "size": size,
-			"filename": filepath.Base(remotePath),
+			"ok": true, "blobUrl": "/api/ssh/dl/" + dlID, "size": size,
 		}, nil
 	})
 
+	r.GET("/api/ssh/dl/:id", func(c *ctxT) (any, error) {
+		dlID := trim(c.Params["id"], 120)
+		rec := downloadTokenStore.get(dlID)
+		if rec == nil {
+			return nil, notFound("下载链接已过期或不存在")
+		}
+		if _, err := os.Stat(rec.Path); err != nil {
+			return nil, notFound("文件不存在")
+		}
+		w := c.Writer
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+rec.Filename+"\"")
+		w.Header().Set("Cache-Control", "no-store")
+		// 头先设好，正文与状态码交给 ServeFile（含 If-Modified 等标准处理）
+		http.ServeFile(w, c.Request, rec.Path)
+		return nil, nil
+	})
+
 	r.POST("/api/ssh/upload", func(c *ctxT) (any, error) {
-		body, err := readJSON(c.Request)
+		// 前端以 multipart FormData 上传（serverId / dir / file），
+		// 与 Node 版 /api/ssh/upload 协议一致：先落临时文件，再 scp 到远端。
+		serverID, localPath, remotePath, err := parseUploadMultipart(c)
 		if err != nil {
-			return nil, badRequest("JSON 格式错误")
+			return nil, err
 		}
-		serverID := trim(body["serverId"], 64)
-		localPath := trim(body["localPath"], 1000)
-		remotePath := trim(body["path"], 1000)
-		if serverID == "" || localPath == "" || remotePath == "" {
-			return nil, badRequest("缺少 serverId、localPath 或 path")
-		}
-		if _, err := os.Stat(localPath); err != nil {
-			return nil, badRequest("本地文件不存在")
-		}
+		defer os.Remove(localPath)
 		if err := sshHub.Upload(serverID, localPath, remotePath); err != nil {
 			return nil, httpapiErr(502, err.Error())
 		}
 		logPlatform("ssh", fmt.Sprintf("上传文件到 %s:%s", serverID, remotePath))
 		return map[string]any{"ok": true}, nil
 	})
+}
+
+// parseUploadMultipart 解析 multipart 表单（前端 ssh-ui.js 的上传协议：
+// serverId / dir / file）。文件落临时目录后返回本地路径，供 scp 上传。
+func parseUploadMultipart(c *ctxT) (serverID, localPath, remotePath string, err error) {
+	if err := c.Request.ParseMultipartForm(16 << 20); err != nil {
+		return "", "", "", badRequest("表单解析失败")
+	}
+	serverID = trim(c.Request.FormValue("serverId"), 64)
+	remotePath = trim(c.Request.FormValue("dir"), 2000)
+	if serverID == "" || remotePath == "" {
+		return "", "", "", badRequest("缺少 serverId 或 dir")
+	}
+	f, header, ferr := c.Request.FormFile("file")
+	if ferr != nil {
+		return "", "", "", badRequest("缺少上传文件")
+	}
+	defer f.Close()
+	// 文件名剥离路径部分，防止 ../ 注入
+	name := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	if name == "." || name == "/" || name == "" {
+		return "", "", "", badRequest("文件名无效")
+	}
+	dir := filepath.Join(cfg.DataDir, ".ssh-uploads")
+	if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+		return "", "", "", httpapiErr(500, "无法创建临时目录："+mkErr.Error())
+	}
+	tmp, mkErr := os.CreateTemp(dir, "upload-*.tmp")
+	if mkErr != nil {
+		return "", "", "", httpapiErr(500, "无法创建临时文件："+mkErr.Error())
+	}
+	localPath = tmp.Name()
+	defer tmp.Close()
+	if _, cpErr := io.Copy(tmp, f); cpErr != nil {
+		_ = os.Remove(localPath)
+		return "", "", "", badRequest("读取上传文件失败")
+	}
+	if strings.HasSuffix(remotePath, "/") {
+		remotePath = remotePath + name
+	} else {
+		remotePath = remotePath + "/" + name
+	}
+	return serverID, localPath, remotePath, nil
 }
