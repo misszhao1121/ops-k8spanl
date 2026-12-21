@@ -1,4 +1,4 @@
-﻿package main
+package main
 
 import (
 	"encoding/json"
@@ -221,6 +221,149 @@ func registerRegistryRoutes(r *httpapiRouter) {
 			return nil, httpapiErr(502, err.Error())
 		}
 		return res, nil
+	})
+
+	// ---- Harbor 式分级浏览：项目 → 仓库 → 标签 ----
+
+	// 列出 Harbor 项目（自动展示所有仓库的第一层）。
+	// 非 Harbor 仓库返回 harbor:false，前端回退到 Registry v2 catalog。
+	r.GET("/api/registry/registries/:id/harbor/projects", func(c *ctxT) (any, error) {
+		conn := registryStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("仓库连接不存在")
+		}
+		client, err := registry.New(*conn)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		page := queryInt(c, "page", 1)
+		pageSize := queryInt(c, "pageSize", 100)
+		projects, total, err := client.HarborProjects(page, pageSize)
+		if err != nil {
+			// 不是 Harbor（404）或无权限（401/403）→ 告诉前端降级，不当作错误
+			return map[string]any{
+				"ok": true, "harbor": false,
+				"reason": err.Error(), "projects": []map[string]any{}, "total": 0,
+			}, nil
+		}
+		return map[string]any{"ok": true, "harbor": true, "projects": projects, "total": total, "page": page}, nil
+	})
+
+	// 列出项目下的仓库。
+	r.GET("/api/registry/registries/:id/harbor/repos", func(c *ctxT) (any, error) {
+		conn := registryStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("仓库连接不存在")
+		}
+		project := queryStr(c, "project")
+		if project == "" {
+			return nil, badRequest("缺少 project 参数")
+		}
+		client, err := registry.New(*conn)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		page := queryInt(c, "page", 1)
+		pageSize := queryInt(c, "pageSize", 100)
+		repos, total, err := client.HarborRepos(project, page, pageSize)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return map[string]any{"ok": true, "project": project, "repositories": repos, "total": total, "page": page}, nil
+	})
+
+	// 列出仓库的标签（合并 Registry v2 全部标签 + Harbor 制品元数据）。
+	//
+	// v2 的 tags/list 对代理项目能列出上游全部标签（未缓存的也能按需拉取），
+	// Harbor 的 artifacts 提供已缓存制品的大小/摘要/平台/推送时间；
+	// 两者按标签名合并：已缓存的有完整元数据，未缓存的标 cached:false。
+	r.GET("/api/registry/registries/:id/harbor/tags", func(c *ctxT) (any, error) {
+		conn := registryStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("仓库连接不存在")
+		}
+		project := queryStr(c, "project")
+		repoPath := queryStr(c, "repo")
+		if project == "" || repoPath == "" {
+			return nil, badRequest("缺少 project 或 repo 参数")
+		}
+		full := repoPath
+		if !strings.HasPrefix(full, project+"/") {
+			full = project + "/" + repoPath
+		}
+		client, err := registry.New(*conn)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+
+		// ① Registry v2 全部标签
+		allTags := []string{}
+		if t, err := client.Tags(full, 500, ""); err == nil {
+			if list, ok := t["tags"].([]string); ok {
+				allTags = list
+			}
+		}
+
+		// ② Harbor 制品元数据（已缓存制品）
+		type artMeta struct {
+			digest    string
+			size      any
+			pushTime  string
+			mediaType string
+			platforms []string
+		}
+		meta := map[string]artMeta{}
+		if arts, _, err := client.HarborArtifacts(project, repoPath, 1, 100); err == nil {
+			for _, a := range arts {
+				am := artMeta{
+					digest:    fmt.Sprint(a["digest"]),
+					size:      a["size"],
+					pushTime:  fmt.Sprint(a["pushTime"]),
+					mediaType: fmt.Sprint(a["mediaType"]),
+				}
+				if ps, ok := a["platforms"].([]string); ok {
+					am.platforms = ps
+				}
+				if ts, ok := a["tags"].([]string); ok {
+					for _, tg := range ts {
+						meta[tg] = am
+					}
+				}
+			}
+		}
+
+		out := make([]map[string]any, 0, len(allTags)+4)
+		seen := map[string]bool{}
+		for _, tag := range allTags {
+			if seen[tag] {
+				continue
+			}
+			seen[tag] = true
+			item := map[string]any{"name": tag, "cached": false}
+			if m, ok := meta[tag]; ok {
+				item["digest"] = m.digest
+				item["size"] = m.size
+				item["pushTime"] = m.pushTime
+				item["mediaType"] = m.mediaType
+				item["platforms"] = m.platforms
+				item["cached"] = true
+			}
+			out = append(out, item)
+		}
+		// 已缓存但 v2 标签列表里没有的（例如上游已删标签但 Harbor 仍缓存）
+		for tag, m := range meta {
+			if seen[tag] {
+				continue
+			}
+			out = append(out, map[string]any{
+				"name": tag, "cached": true, "digest": m.digest, "size": m.size,
+				"pushTime": m.pushTime, "mediaType": m.mediaType, "platforms": m.platforms,
+			})
+		}
+		return map[string]any{
+			"ok": true, "project": project, "repo": repoPath, "fullName": full,
+			"tags": out, "total": len(out),
+		}, nil
 	})
 
 	r.GET("/api/registry/registries/:id/manifest", func(c *ctxT) (any, error) {

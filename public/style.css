@@ -338,3 +338,28 @@
 .db-history-row{padding:6px 7px;border-radius:6px;cursor:pointer;font-size:10px;color:#4b6587;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Consolas,monospace}
 .db-history-row:hover{background:#f2f7ff;color:#1c5fd0}
 @media(max-width:1200px){.db-workbench{grid-template-columns:200px 1fr}.db-aside{display:none}}
+
+/* ===== 镜像浏览（Harbor 式三级钻取） ===== */
+.reg-searchbar,.reg-manualbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.reg-manualbar{margin-bottom:12px}
+.reg-manualbar .toolbar-left,.reg-searchbar .toolbar-left{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.reg-crumb{display:flex;align-items:center;gap:7px;font-size:13px;color:#5b7594;margin:4px 0 12px;flex-wrap:wrap}
+.reg-crumb b{color:#12345e;font-size:14px}
+.reg-crumb-link{color:#2a6fe0;cursor:pointer;text-decoration:none}
+.reg-crumb-link:hover{text-decoration:underline}
+.reg-crumb-sep{color:#b6c7dc}
+.reg-crumb-count{font-size:11px;color:#8ba0b9;background:#f2f7fd;border-radius:20px;padding:2px 9px}
+.reg-project-toolbar{margin-bottom:10px}
+.reg-projects{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:11px}
+.reg-project-card{cursor:pointer;background:white;border:1px solid #e2eaf5;border-radius:11px;padding:12px 13px;transition:transform .12s,box-shadow .12s,border-color .12s}
+.reg-project-card:hover{transform:translateY(-2px);border-color:#bcd4f8;box-shadow:0 6px 16px #234f8c14}
+.reg-proj-top{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+.reg-proj-icon{color:#3680ff;display:inline-flex}
+.reg-proj-icon svg{width:16px;height:16px}
+.reg-proj-name{font-size:13px;color:#12345e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.reg-proj-meta{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:#8295b1;flex-wrap:wrap}
+.reg-panel-head{display:flex;align-items:center;gap:6px;padding:10px 13px;font-size:12px;font-weight:800;color:#2c4a72;border-bottom:1px solid #eef2f8}
+.reg-panel-head svg{width:14px;height:14px;color:#3680ff}
+.reg-repo-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+.reg-repo-title{font-size:14px;font-weight:850;color:#12345e}
+.reg-repo-head .toolbar-left{display:flex;gap:8px;align-items:center}
