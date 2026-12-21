@@ -363,3 +363,19 @@
 .reg-repo-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap}
 .reg-repo-title{font-size:14px;font-weight:850;color:#12345e}
 .reg-repo-head .toolbar-left{display:flex;gap:8px;align-items:center}
+
+/* ===== 镜像浏览紧凑化：项目卡片与仓库表格 ===== */
+.reg-projects{gap:9px}
+.reg-project-card{padding:11px 12px;border-radius:10px}
+.reg-project-card:hover{box-shadow:0 5px 14px #234f8c14}
+.reg-proj-top{margin-bottom:6px;gap:6px}
+.reg-proj-icon svg{width:15px;height:15px}
+.reg-proj-name{font-size:12.5px}
+.reg-proj-meta{font-size:10.5px;line-height:1.5}
+.reg-crumb{font-size:12.5px;margin:2px 0 10px;gap:6px}
+.reg-crumb b{font-size:13px}
+.reg-crumb-count{padding:1px 8px}
+.reg-searchbar,.reg-manualbar{margin-bottom:8px}
+.reg-manualbar{margin-bottom:10px}
+.reg-repo-head .k8s-sub{font-size:11px}
+.reg-repo-head .toolbar-left .input{min-height:32px;padding:6px 10px}

@@ -275,13 +275,13 @@ async function registryImagesPage() {
       const plats = (t.platforms || []).join('、');
       const cachedTag = t.cached === true ? '<span class="badge green">已缓存</span>' : (t.cached === false ? '<span class="badge">按需拉取</span>' : '');
       return `<tr>
-        <td class="name-col"><b>${h(t.name)}</b></td>
-        <td>${regFmtSize(t.size)}</td>
-        <td>${t.digest ? `<span class="k8s-sub" title="${h(t.digest)}">${h(String(t.digest).slice(0, 22))}…</span>` : '—'}</td>
-        <td>${plats ? `<span class="k8s-sub">${h(plats)}</span>` : '—'}</td>
-        <td>${t.pushTime ? fmt(t.pushTime) : '—'}</td>
-        <td>${cachedTag}</td>
-        <td><div class="inline-actions">
+        <td class="reg-tag-name ${t.cached === true ? 'cached' : ''}">${h(t.name)}</td>
+        <td class="reg-tag-meta">${regFmtSize(t.size)}</td>
+        <td class="reg-tag-digest">${t.digest ? `<span title="${h(t.digest)}">${h(String(t.digest).slice(0, 20))}…</span>` : '—'}</td>
+        <td class="reg-tag-meta">${plats ? h(plats) : '—'}</td>
+        <td class="reg-tag-meta">${t.pushTime ? fmt(t.pushTime) : '—'}</td>
+        <td class="reg-tag-status">${cachedTag}</td>
+        <td class="reg-tag-actions"><div class="inline-actions">
           <button class="button small" data-action="reg-detail" data-repo="${h(st.repoFull)}" data-tag="${h(t.name)}">详情</button>
           <button class="button small primary" data-action="reg-pull" data-repo="${h(st.repoFull)}" data-tag="${h(t.name)}">${I('download')} 下载</button>
         </div></td></tr>`;
@@ -289,7 +289,9 @@ async function registryImagesPage() {
     body = `${st.tagsError ? `<div class="mode-bar">${I('alert')} 读取标签失败：${h(st.tagsError)}</div>` : ''}
       <div class="reg-repo-head"><div><div class="reg-repo-title">${h(st.repoFull)}</div><div class="k8s-sub">${st.harbor === true ? '已缓存制品显示大小/摘要/平台与推送时间；其余标签按需从上游拉取后也可直接下载' : '点击「详情」查看镜像层结构，点击「下载」导出 docker-archive'}</div></div>
       <div class="toolbar-left"><input class="input search" id="reg-tag-filter" placeholder="筛选标签名，如 v2.0、latest" value=""/></div></div>
-      <div class="panel table-shell" style="padding:0"><table class="data-table"><thead><tr><th>标签</th><th>大小</th><th>摘要</th><th>平台</th><th>推送时间</th><th>状态</th><th>操作</th></tr></thead>
+      <div class="panel table-shell reg-tags-panel" style="padding:0"><table class="data-table reg-tag-table"><thead><tr>
+        <th>标签</th><th class="reg-tag-col-size">大小</th><th class="reg-tag-col-digest">摘要</th><th class="reg-tag-col-platform">平台</th>
+        <th class="reg-tag-col-time">推送时间</th><th class="reg-tag-col-status">状态</th><th class="reg-tag-col-actions">操作</th></tr></thead>
       <tbody id="reg-tag-tbody">${rows || '<tr><td colspan="7"><div class="empty">该仓库没有可列出的标签</div></td></tr>'}</tbody></table></div>`;
   }
 
