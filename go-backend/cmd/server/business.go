@@ -149,9 +149,9 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		}
 		rec := store.Row{
 			"id": makeID("service"), "name": name, "url": url,
-			"interval": int(boundFloat(body["interval"], 30, 3600, 60)),
+			"interval":       int(boundFloat(body["interval"], 30, 3600, 60)),
 			"expectedStatus": int(boundFloat(body["expectedStatus"], 100, 599, 200)),
-			"enabled": true, "status": "unknown", "lastChecked": "",
+			"enabled":        true, "status": "unknown", "lastChecked": "",
 			"latency": 0, "demo": false, "serverId": trim(body["serverId"], 60),
 			"httpStatus": 0, "message": "",
 		}
@@ -424,9 +424,9 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		}
 		rec := store.Row{
 			"id": makeID("tpl"), "name": name, "description": trim(body["description"], 300),
-			"cpu": boundFloat(body["cpu"], 1, 100, 80),
-			"memory": boundFloat(body["memory"], 1, 100, 80),
-			"disk": boundFloat(body["disk"], 1, 100, 90),
+			"cpu":       boundFloat(body["cpu"], 1, 100, 80),
+			"memory":    boundFloat(body["memory"], 1, 100, 80),
+			"disk":      boundFloat(body["disk"], 1, 100, 90),
 			"createdAt": db.NowISO(),
 		}
 		d.Lock()

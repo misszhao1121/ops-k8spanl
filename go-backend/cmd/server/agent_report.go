@@ -79,9 +79,9 @@ func registerAgentReportRoutes(r *httpapiRouter) {
 			lastSeen = fmt.Sprint(saved["lastSeenAt"])
 		}
 		return map[string]any{
-			"agentId": agentID,
-			"online":  live != nil,
-			"meta":    meta,
+			"agentId":    agentID,
+			"online":     live != nil,
+			"meta":       meta,
 			"lastSeenAt": lastSeen,
 		}, nil
 	})
@@ -167,8 +167,8 @@ func updateAgentReport(payload map[string]any) (map[string]any, error) {
 	}
 	fleet := d.Metrics["fleet"]
 	fleet = append(fleet, db.MetricPoint{
-		Time: now,
-		CPU:  round1(onlineCPU / float64(n)),
+		Time:   now,
+		CPU:    round1(onlineCPU / float64(n)),
 		Memory: round1(onlineMem / float64(n)),
 		Disk:   round1(onlineDisk / float64(n)),
 	})

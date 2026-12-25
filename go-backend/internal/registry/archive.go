@@ -12,10 +12,10 @@ import (
 
 // ArchiveImage 是 docker-archive 中的一个镜像。
 type ArchiveImage struct {
-	Config   json.RawMessage // 镜像配置（image config JSON）
+	Config     json.RawMessage // 镜像配置（image config JSON）
 	ConfigPath string
-	RepoTags []string
-	Layers   []ArchiveLayer
+	RepoTags   []string
+	Layers     []ArchiveLayer
 }
 
 // ArchiveLayer 是一层镜像内容（已解压）。

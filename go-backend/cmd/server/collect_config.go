@@ -104,10 +104,10 @@ func normalizeCollect(raw any) map[string]any {
 			g = map[string]any{}
 		}
 		out["grafana"] = map[string]any{
-			"sourceId":  trim(g["sourceId"], 120),
+			"sourceId":   trim(g["sourceId"], 120),
 			"datasource": trim(g["datasource"], 120),
-			"expr":      trim(g["expr"], 2000),
-			"hostLabel": trim(g["hostLabel"], 200),
+			"expr":       trim(g["expr"], 2000),
+			"hostLabel":  trim(g["hostLabel"], 200),
 		}
 	}
 

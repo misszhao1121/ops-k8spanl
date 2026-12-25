@@ -17,16 +17,16 @@ import (
 
 // Skill 是一个运维技能。
 type Skill struct {
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	Description  string         `json:"description"`
-	Keywords     []string       `json:"keywords"`
-	Steps        []Step         `json:"steps"`
-	UseCount     int            `json:"use_count"`
-	SuccessCount int            `json:"success_count"`
-	Enabled      bool           `json:"enabled"`
-	CreatedAt    string         `json:"created_at"`
-	UpdatedAt    string         `json:"updated_at"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Keywords     []string `json:"keywords"`
+	Steps        []Step   `json:"steps"`
+	UseCount     int      `json:"use_count"`
+	SuccessCount int      `json:"success_count"`
+	Enabled      bool     `json:"enabled"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
 }
 
 // Step 是技能中的一步（工具名 + 参数）。

@@ -32,26 +32,26 @@ type Role struct {
 
 // User 是一个用户。
 type User struct {
-	ID           string   `json:"id"`
-	Username     string   `json:"username"`
-	DisplayName  string   `json:"displayName"`
-	Email        string   `json:"email"`
-	Enabled      bool     `json:"enabled"`
-	Builtin      bool     `json:"builtin"`
-	Roles        []string `json:"roles"`
-	PasswordSalt string   `json:"passwordSalt"`
-	PasswordHash string   `json:"passwordHash"`
-	ProjectGrants []any   `json:"projectGrants,omitempty"`
-	LastLoginAt  string   `json:"lastLoginAt,omitempty"`
-	CreatedAt    string   `json:"createdAt,omitempty"`
+	ID            string   `json:"id"`
+	Username      string   `json:"username"`
+	DisplayName   string   `json:"displayName"`
+	Email         string   `json:"email"`
+	Enabled       bool     `json:"enabled"`
+	Builtin       bool     `json:"builtin"`
+	Roles         []string `json:"roles"`
+	PasswordSalt  string   `json:"passwordSalt"`
+	PasswordHash  string   `json:"passwordHash"`
+	ProjectGrants []any    `json:"projectGrants,omitempty"`
+	LastLoginAt   string   `json:"lastLoginAt,omitempty"`
+	CreatedAt     string   `json:"createdAt,omitempty"`
 }
 
 // Project 是一个项目。
 type Project struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
 	DisplayName string `json:"displayName"`
-	ClusterID string `json:"clusterId"`
+	ClusterID   string `json:"clusterId"`
 }
 
 // BuiltinRoles 返回内置角色定义。
@@ -59,7 +59,7 @@ func BuiltinRoles() []Role {
 	return []Role{
 		{
 			ID: "role-platform-admin", Name: "平台管理员", Builtin: true,
-			Description:  "拥有平台全部权限（集群接入、用户管理、系统设置、备份等）",
+			Description: "拥有平台全部权限（集群接入、用户管理、系统设置、备份等）",
 			Permissions: []string{"*"}, Projects: "*",
 		},
 		{
@@ -89,7 +89,7 @@ func BuiltinRoles() []Role {
 		},
 		{
 			ID: "role-viewer", Name: "只读观察者", Builtin: true,
-			Description:  "查看集群状态与资源，不能做任何修改",
+			Description: "查看集群状态与资源，不能做任何修改",
 			Permissions: []string{"cluster:read", "k8s:*:*:read", "k8s:core:events:read", "k8s:core:pods/log:read", "platform:audit-read"},
 			Projects:    "*",
 		},

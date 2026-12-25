@@ -111,9 +111,9 @@ func checkMonitor(m store.Row) map[string]any {
 		if !exists {
 			d.Alerts = append([]store.Row{{
 				"id": makeID("alert"), "serverId": trim(m["serverId"], 60),
-				"title": fmt.Sprintf("服务异常：%v", m["name"]),
+				"title":   fmt.Sprintf("服务异常：%v", m["name"]),
 				"message": trim(m["message"], 150),
-				"level": "critical", "status": "open",
+				"level":   "critical", "status": "open",
 				"source": "服务监控", "sourceKey": sourceKey,
 				"createdAt": db.NowISO(),
 			}}, d.Alerts...)
@@ -167,7 +167,7 @@ func runInspection() []map[string]any {
 		if !serverOnline(s) {
 			findings = append(findings, map[string]any{
 				"id": makeID("risk"), "serverId": s["id"], "title": "节点离线风险",
-				"severity": "critical",
+				"severity":    "critical",
 				"description": fmt.Sprintf("%s 心跳超时或已标记离线。", name),
 				"suggestion":  "检查网络、电源、防火墙及 Agent 服务。",
 				"time":        db.NowISO(),

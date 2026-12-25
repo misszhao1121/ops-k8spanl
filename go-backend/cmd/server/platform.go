@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	rbacStore *rbac.Store
+	rbacStore  *rbac.Store
 	auditStore *audit.Store
 )
 
@@ -67,7 +67,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 			ID: makeID("usr"), Username: username,
 			DisplayName: trim(body["displayName"], 120),
 			Enabled:     true, Roles: roles,
-			CreatedAt:   time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+			CreatedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		}
 		if existing != nil {
 			u.ID = existing.ID
@@ -166,7 +166,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		p := rbac.Project{
 			ID: makeID("proj"), Name: name,
 			DisplayName: trim(body["displayName"], 120),
-			ClusterID:  trim(body["clusterId"], 60),
+			ClusterID:   trim(body["clusterId"], 60),
 		}
 		saved := rbacStore.SaveProject(p)
 		return map[string]any{
@@ -328,7 +328,6 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 平台健康诊断 ----
-	
 
 	// ---- SSH 状态（仅统计，通道能力见 /api/ssh/info）----
 	r.GET("/api/ssh/stats", func(c *ctxT) (any, error) {

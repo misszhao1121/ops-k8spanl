@@ -38,10 +38,10 @@ func (m *Client) PatchObject(cluster Cluster, kind, namespace, name, subresource
 	}
 	// 支持的内容类型（与 Node 版 allowedTypes 一致）
 	allowed := map[string]types.PatchType{
-		"application/merge-patch+json":              types.MergePatchType,
-		"application/strategic-merge-patch+json":     types.StrategicMergePatchType,
-		"application/json-patch+json":                types.JSONPatchType,
-		"application/json":                           types.MergePatchType,
+		"application/merge-patch+json":           types.MergePatchType,
+		"application/strategic-merge-patch+json": types.StrategicMergePatchType,
+		"application/json-patch+json":            types.JSONPatchType,
+		"application/json":                       types.MergePatchType,
 	}
 	pt, ok := allowed[contentType]
 	if !ok {
@@ -175,7 +175,7 @@ func (m *Client) SyncService(cluster Cluster, body map[string]any) (map[string]a
 }
 
 // intstrFromInt / intstrFromString 辅助。
-func intstrFromInt(v int) intstr.IntOrString { return intstr.FromInt(v) }
+func intstrFromInt(v int) intstr.IntOrString       { return intstr.FromInt(v) }
 func intstrFromString(s string) intstr.IntOrString { return intstr.FromString(s) }
 
 // parseIntStr 解析整数字符串。

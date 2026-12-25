@@ -22,10 +22,10 @@ type ColumnDef struct {
 
 // TableDef 描述一张表。
 type TableDef struct {
-	Cols     []ColumnDef
-	PK       string
-	NoID     bool
-	Order    string
+	Cols      []ColumnDef
+	PK        string
+	NoID      bool
+	Order     string
 	Singleton bool
 }
 
@@ -109,7 +109,7 @@ var Tables = map[string]TableDef{
 	},
 	"app_meta": {
 		Cols: []ColumnDef{{"key", "pk"}, {"value", "str"}},
-		PK: "key",
+		PK:   "key",
 	},
 	"llm_providers": {
 		Cols: []ColumnDef{
@@ -175,10 +175,10 @@ func Camel(c string) string {
 
 // Store 封装 SQLite 连接与串行写入队列。
 type Store struct {
-	db   *sql.DB
-	mu   sync.Mutex
+	db    *sql.DB
+	mu    sync.Mutex
 	queue chan func()
-	path string
+	path  string
 }
 
 // Open 打开（并在需要时创建）SQLite 数据库。

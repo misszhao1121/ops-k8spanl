@@ -16,9 +16,9 @@ import (
 //
 // 与 Node 版一致：仓库存 helm-repos.json，应用存 helm-apps.json（两个文件）。
 type Store struct {
-	mu        sync.RWMutex
-	repoFile  string
-	appFile   string
+	mu       sync.RWMutex
+	repoFile string
+	appFile  string
 }
 
 // NewStore 创建并加载 Helm 存储。

@@ -19,23 +19,23 @@ type DB struct {
 	st    *store.Store
 	dirty bool
 
-	Servers    []store.Row `json:"servers"`
-	Alerts     []store.Row `json:"alerts"`
-	Monitors   []store.Row `json:"monitors"`
-	Templates  []store.Row `json:"templates"`
-	Rules      []store.Row `json:"rules"`
-	Inspections []store.Row `json:"inspections"`
-	Backups    []store.Row `json:"backups"`
-	Logs       []store.Row `json:"logs"`
-	Settings   store.Row   `json:"settings"`
-	Metrics    map[string][]MetricPoint `json:"metrics"`
-	LLMProviders []store.Row `json:"llm_providers"`
-	LLMSkills    []store.Row `json:"llm_skills"`
+	Servers      []store.Row              `json:"servers"`
+	Alerts       []store.Row              `json:"alerts"`
+	Monitors     []store.Row              `json:"monitors"`
+	Templates    []store.Row              `json:"templates"`
+	Rules        []store.Row              `json:"rules"`
+	Inspections  []store.Row              `json:"inspections"`
+	Backups      []store.Row              `json:"backups"`
+	Logs         []store.Row              `json:"logs"`
+	Settings     store.Row                `json:"settings"`
+	Metrics      map[string][]MetricPoint `json:"metrics"`
+	LLMProviders []store.Row              `json:"llm_providers"`
+	LLMSkills    []store.Row              `json:"llm_skills"`
 
 	Meta map[string]any `json:"meta"`
 
 	persistCh chan struct{}
-	done       chan struct{}
+	done      chan struct{}
 }
 
 // MetricPoint 是 fleet 指标采样点。

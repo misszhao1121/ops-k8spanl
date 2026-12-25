@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -118,12 +118,12 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 			out = append(out, map[string]any{
 				"name": r.Name, "namespace": r.Namespace,
 				"kind": "ReplicaSet", "uid": string(r.UID),
-				"ready": fmt.Sprintf("%d/%d", r.Status.ReadyReplicas, r.Status.Replicas),
-				"replicas": r.Status.Replicas,
-				"images": []string{},
-				"createdAt": r.CreationTimestamp.Time.Format(time.RFC3339),
-				"age": ageSeconds(r.CreationTimestamp.Time),
-				"labels": r.Labels,
+				"ready":      fmt.Sprintf("%d/%d", r.Status.ReadyReplicas, r.Status.Replicas),
+				"replicas":   r.Status.Replicas,
+				"images":     []string{},
+				"createdAt":  r.CreationTimestamp.Time.Format(time.RFC3339),
+				"age":        ageSeconds(r.CreationTimestamp.Time),
+				"labels":     r.Labels,
 				"conditions": []any{},
 			})
 		}
@@ -143,17 +143,17 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 			}
 			out = append(out, map[string]any{
 				"name": s.Name, "namespace": s.Namespace, "uid": string(s.UID),
-				"type":     s.Spec.Type,
-				"clusterIP": s.Spec.ClusterIP,
-				"externalName": s.Spec.ExternalName,
-				"externalIPs":  strings.Join(s.Spec.ExternalIPs, ","),
-				"loadBalancer": strings.Join(lb, ","),
-				"ports":        serviceEndpoints(s),
-				"selector":     labelPairs(s.Spec.Selector),
+				"type":            s.Spec.Type,
+				"clusterIP":       s.Spec.ClusterIP,
+				"externalName":    s.Spec.ExternalName,
+				"externalIPs":     strings.Join(s.Spec.ExternalIPs, ","),
+				"loadBalancer":    strings.Join(lb, ","),
+				"ports":           serviceEndpoints(s),
+				"selector":        labelPairs(s.Spec.Selector),
 				"sessionAffinity": s.Spec.SessionAffinity,
-				"createdAt": s.CreationTimestamp.Time.Format(time.RFC3339),
-				"age":       ageSeconds(s.CreationTimestamp.Time),
-				"labels":    s.Labels,
+				"createdAt":       s.CreationTimestamp.Time.Format(time.RFC3339),
+				"age":             ageSeconds(s.CreationTimestamp.Time),
+				"labels":          s.Labels,
 			})
 		}
 	case "ingresses", "ingress":
@@ -216,7 +216,7 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 				"name": i.Name, "namespace": i.Namespace, "uid": string(i.UID),
 				"class": className, "hosts": hosts,
 				"addresses": strings.Join(addrList, ","),
-				"rules": rules, "tls": tls,
+				"rules":     rules, "tls": tls,
 				"createdAt": i.CreationTimestamp.Time.Format(time.RFC3339),
 				"age":       ageSeconds(i.CreationTimestamp.Time),
 			})
@@ -333,14 +333,14 @@ func (m *Client) Resources(cluster Cluster, kind, namespace, field string, limit
 				"status":   string(p.Status.Phase),
 				"volume":   p.Spec.VolumeName,
 				"capacity": capacity, "want": want,
-				"accessModes": strings.Join(accessModes, ","),
-				"useModes":    strings.Join(useModes, ","),
+				"accessModes":  strings.Join(accessModes, ","),
+				"useModes":     strings.Join(useModes, ","),
 				"storageClass": p.Spec.StorageClassName,
-				"volumeMode":  volumeMode,
-				"selector":    safeLabelPairs(p.Spec.Selector),
-				"createdAt":   p.CreationTimestamp.Time.Format(time.RFC3339),
-				"age":         ageSeconds(p.CreationTimestamp.Time),
-				"reasons":     strings.Join(reasons, "; "),
+				"volumeMode":   volumeMode,
+				"selector":     safeLabelPairs(p.Spec.Selector),
+				"createdAt":    p.CreationTimestamp.Time.Format(time.RFC3339),
+				"age":          ageSeconds(p.CreationTimestamp.Time),
+				"reasons":      strings.Join(reasons, "; "),
 			})
 		}
 	case "nodes", "node":
@@ -434,22 +434,22 @@ func workloadRow(d appsv1.Deployment) map[string]any {
 	row := map[string]any{
 		"name": d.Name, "namespace": d.Namespace,
 		"kind": "Deployment", "uid": string(d.UID),
-		"ready":    workloadReady("Deployment", d.Status.ReadyReplicas, replicas),
-		"replicas": d.Status.Replicas,
-		"images":   images,
-		"strategy": d.Spec.Strategy.Type,
-		"restart":  d.Spec.Template.Spec.RestartPolicy,
-		"createdAt": d.CreationTimestamp.Time.Format(time.RFC3339),
-		"age":       ageSeconds(d.CreationTimestamp.Time),
-		"labels":    d.Labels,
+		"ready":       workloadReady("Deployment", d.Status.ReadyReplicas, replicas),
+		"replicas":    d.Status.Replicas,
+		"images":      images,
+		"strategy":    d.Spec.Strategy.Type,
+		"restart":     d.Spec.Template.Spec.RestartPolicy,
+		"createdAt":   d.CreationTimestamp.Time.Format(time.RFC3339),
+		"age":         ageSeconds(d.CreationTimestamp.Time),
+		"labels":      d.Labels,
 		"annotations": len(d.Annotations),
 		"conditions":  deploymentConditions(d.Status.Conditions),
 		"abnormal":    workloadAbnormal("Deployment", d.Status.ReadyReplicas, replicas),
 		"schedule":    "", "suspend": false, "lastSchedule": "", "concurrency": "",
 		"failed": int32(0), "succeeded": int32(0),
-		"revision": d.Annotations["deployment.kubernetes.io/revision"],
-		"paused":   d.Spec.Paused,
-		"selector": safeLabelPairs(d.Spec.Selector),
+		"revision":       d.Annotations["deployment.kubernetes.io/revision"],
+		"paused":         d.Spec.Paused,
+		"selector":       safeLabelPairs(d.Spec.Selector),
 		"containerCount": len(d.Spec.Template.Spec.Containers),
 	}
 	delete(row, "completions")
@@ -470,21 +470,21 @@ func statefulSetRow(s appsv1.StatefulSet) map[string]any {
 	row := map[string]any{
 		"name": s.Name, "namespace": s.Namespace,
 		"kind": "StatefulSet", "uid": string(s.UID),
-		"ready":    workloadReady("StatefulSet", s.Status.ReadyReplicas, desired),
-		"replicas": s.Status.Replicas,
-		"images":   images,
-		"strategy": s.Spec.UpdateStrategy.Type,
-		"restart":  s.Spec.Template.Spec.RestartPolicy,
-		"createdAt": s.CreationTimestamp.Time.Format(time.RFC3339),
-		"age":       ageSeconds(s.CreationTimestamp.Time),
-		"labels":    s.Labels,
+		"ready":       workloadReady("StatefulSet", s.Status.ReadyReplicas, desired),
+		"replicas":    s.Status.Replicas,
+		"images":      images,
+		"strategy":    s.Spec.UpdateStrategy.Type,
+		"restart":     s.Spec.Template.Spec.RestartPolicy,
+		"createdAt":   s.CreationTimestamp.Time.Format(time.RFC3339),
+		"age":         ageSeconds(s.CreationTimestamp.Time),
+		"labels":      s.Labels,
 		"annotations": len(s.Annotations),
 		"conditions":  statefulSetConditions(s.Status.Conditions),
 		"abnormal":    workloadAbnormal("StatefulSet", s.Status.ReadyReplicas, desired),
 		"schedule":    "", "suspend": false, "lastSchedule": "", "concurrency": "",
 		"failed": int32(0), "succeeded": int32(0),
 		"revision": "", "paused": false,
-		"selector": safeLabelPairs(s.Spec.Selector),
+		"selector":       safeLabelPairs(s.Spec.Selector),
 		"containerCount": len(s.Spec.Template.Spec.Containers),
 	}
 	delete(row, "completions")
@@ -501,21 +501,21 @@ func daemonSetRow(s appsv1.DaemonSet) map[string]any {
 	row := map[string]any{
 		"name": s.Name, "namespace": s.Namespace,
 		"kind": "DaemonSet", "uid": string(s.UID),
-		"ready":    workloadReady("DaemonSet", s.Status.NumberReady, s.Status.DesiredNumberScheduled),
-		"replicas": s.Status.DesiredNumberScheduled,
-		"images":   images,
-		"strategy": s.Spec.UpdateStrategy.Type,
-		"restart":  s.Spec.Template.Spec.RestartPolicy,
-		"createdAt": s.CreationTimestamp.Time.Format(time.RFC3339),
-		"age":       ageSeconds(s.CreationTimestamp.Time),
-		"labels":    s.Labels,
+		"ready":       workloadReady("DaemonSet", s.Status.NumberReady, s.Status.DesiredNumberScheduled),
+		"replicas":    s.Status.DesiredNumberScheduled,
+		"images":      images,
+		"strategy":    s.Spec.UpdateStrategy.Type,
+		"restart":     s.Spec.Template.Spec.RestartPolicy,
+		"createdAt":   s.CreationTimestamp.Time.Format(time.RFC3339),
+		"age":         ageSeconds(s.CreationTimestamp.Time),
+		"labels":      s.Labels,
 		"annotations": len(s.Annotations),
 		"conditions":  daemonSetConditions(s.Status.Conditions),
 		"abnormal":    workloadAbnormal("DaemonSet", s.Status.NumberReady, s.Status.DesiredNumberScheduled),
 		"schedule":    "", "suspend": false, "lastSchedule": "", "concurrency": "",
 		"failed": int32(0), "succeeded": int32(0),
 		"revision": "", "paused": false,
-		"selector": safeLabelPairs(s.Spec.Selector),
+		"selector":       safeLabelPairs(s.Spec.Selector),
 		"containerCount": len(s.Spec.Template.Spec.Containers),
 	}
 	delete(row, "completions")
@@ -536,12 +536,12 @@ func jobRow(j batchv1.Job) map[string]any {
 	row := map[string]any{
 		"name": j.Name, "namespace": j.Namespace,
 		"kind": "Job", "uid": string(j.UID),
-		"ready":   jobReady(j),
-		"images":  images,
+		"ready":    jobReady(j),
+		"images":   images,
 		"strategy": "", "restart": j.Spec.Template.Spec.RestartPolicy,
-		"createdAt": j.CreationTimestamp.Time.Format(time.RFC3339),
-		"age":       ageSeconds(j.CreationTimestamp.Time),
-		"labels":    j.Labels,
+		"createdAt":   j.CreationTimestamp.Time.Format(time.RFC3339),
+		"age":         ageSeconds(j.CreationTimestamp.Time),
+		"labels":      j.Labels,
 		"annotations": len(j.Annotations),
 		"conditions":  jobConditions(j.Status.Conditions),
 		"abnormal":    jobAbnormal(j),
@@ -549,7 +549,7 @@ func jobRow(j batchv1.Job) map[string]any {
 		"lastSchedule": "", "concurrency": "",
 		"failed": j.Status.Failed, "succeeded": j.Status.Succeeded,
 		"revision": "", "paused": false,
-		"selector": safeLabelPairs(j.Spec.Selector),
+		"selector":       safeLabelPairs(j.Spec.Selector),
 		"containerCount": len(j.Spec.Template.Spec.Containers),
 	}
 	// Job 的 completions/parallelism 是可选字段，为 nil 时省略
@@ -580,22 +580,22 @@ func cronJobRow(j batchv1.CronJob) map[string]any {
 	row := map[string]any{
 		"name": j.Name, "namespace": j.Namespace,
 		"kind": "CronJob", "uid": string(j.UID),
-		"ready":   "—",
-		"images":  images,
+		"ready":    "—",
+		"images":   images,
 		"strategy": "", "restart": j.Spec.JobTemplate.Spec.Template.Spec.RestartPolicy,
-		"createdAt": j.CreationTimestamp.Time.Format(time.RFC3339),
-		"age":       ageSeconds(j.CreationTimestamp.Time),
-		"labels":    j.Labels,
-		"annotations": len(j.Annotations),
-		"conditions":  []map[string]any{},
-		"abnormal":    cronJobAbnormal(j),
-		"schedule":    j.Spec.Schedule,
-		"suspend":     suspend,
+		"createdAt":    j.CreationTimestamp.Time.Format(time.RFC3339),
+		"age":          ageSeconds(j.CreationTimestamp.Time),
+		"labels":       j.Labels,
+		"annotations":  len(j.Annotations),
+		"conditions":   []map[string]any{},
+		"abnormal":     cronJobAbnormal(j),
+		"schedule":     j.Spec.Schedule,
+		"suspend":      suspend,
 		"lastSchedule": lastSchedule,
 		"concurrency":  j.Spec.ConcurrencyPolicy,
-		"failed": int32(0), "succeeded": int32(0),
+		"failed":       int32(0), "succeeded": int32(0),
 		"revision": "", "paused": false,
-		"selector":    "",
+		"selector":       "",
 		"containerCount": len(j.Spec.JobTemplate.Spec.Template.Spec.Containers),
 	}
 	delete(row, "completions")
@@ -760,17 +760,17 @@ func nodeRow(n corev1.Node) map[string]any {
 	return map[string]any{
 		"name": n.Name, "status": nodeStatus(n), "roles": roles,
 		"unschedulable": n.Spec.Unschedulable,
-		"version": n.Status.NodeInfo.KubeletVersion,
-		"os": n.Status.NodeInfo.OSImage,
-		"runtime": n.Status.NodeInfo.ContainerRuntimeVersion,
-		"addresses": strings.Join(addrs, " · "),
-		"capacity":  quantityMap(n.Status.Capacity),
-		"allocatable": quantityMap(n.Status.Allocatable),
-		"alloc":     map[string]any{"cpuM": allocCPU, "mem": allocMem},
-		"usage":     map[string]any{"cpuM": 0, "mem": 0},
-		"age":       ageSeconds(n.CreationTimestamp.Time),
-		"labels":    n.Labels,
-		"conditions": conds,
+		"version":       n.Status.NodeInfo.KubeletVersion,
+		"os":            n.Status.NodeInfo.OSImage,
+		"runtime":       n.Status.NodeInfo.ContainerRuntimeVersion,
+		"addresses":     strings.Join(addrs, " · "),
+		"capacity":      quantityMap(n.Status.Capacity),
+		"allocatable":   quantityMap(n.Status.Allocatable),
+		"alloc":         map[string]any{"cpuM": allocCPU, "mem": allocMem},
+		"usage":         map[string]any{"cpuM": 0, "mem": 0},
+		"age":           ageSeconds(n.CreationTimestamp.Time),
+		"labels":        n.Labels,
+		"conditions":    conds,
 	}
 }
 
@@ -816,7 +816,7 @@ func (m *Client) Events(cluster Cluster, namespace, involvedName string, limit i
 		out = append(out, map[string]any{
 			"type": e.Type, "reason": e.Reason, "message": e.Message,
 			"namespace": e.Namespace, "involvedName": e.InvolvedObject.Name,
-			"time": e.LastTimestamp.Time.Format(time.RFC3339),
+			"time":  e.LastTimestamp.Time.Format(time.RFC3339),
 			"count": e.Count,
 		})
 	}
@@ -868,14 +868,14 @@ func (m *Client) CRDs(cluster Cluster) ([]map[string]any, error) {
 		out = append(out, map[string]any{
 			"name": c.Name, "group": c.Spec.Group,
 			"kind": c.Spec.Names.Kind, "plural": c.Spec.Names.Plural,
-			"singular": c.Spec.Names.Singular,
-			"shortNames": strings.Join(shortNames, ","),
-			"scope":       scope,
-			"version":     strings.Join(versions, ","),
+			"singular":      c.Spec.Names.Singular,
+			"shortNames":    strings.Join(shortNames, ","),
+			"scope":         scope,
+			"version":       strings.Join(versions, ","),
 			"storedVersion": stored,
-			"conditions":  conds,
-			"createdAt":   c.CreationTimestamp.Time.Format(time.RFC3339),
-			"age":         ageSeconds(c.CreationTimestamp.Time),
+			"conditions":    conds,
+			"createdAt":     c.CreationTimestamp.Time.Format(time.RFC3339),
+			"age":           ageSeconds(c.CreationTimestamp.Time),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

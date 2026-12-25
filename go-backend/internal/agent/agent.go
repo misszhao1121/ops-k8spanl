@@ -66,8 +66,8 @@ type Step struct {
 
 // Event 是 Agent 执行过程中发出的事件（用于 SSE 实时推送）。
 type Event struct {
-	Type  string `json:"type"` // start | skills | step | finish
-	Step  *Step  `json:"step,omitempty"`
+	Type   string `json:"type"` // start | skills | step | finish
+	Step   *Step  `json:"step,omitempty"`
 	Skills any    `json:"skills,omitempty"`
 	Answer string `json:"answer,omitempty"`
 	Reason string `json:"finish_reason,omitempty"`
@@ -76,12 +76,12 @@ type Event struct {
 
 // Result 是一次 Agent 任务的最终结果。
 type Result struct {
-	Answer       string         `json:"answer"`
-	Steps        []Step         `json:"steps"`
-	Provider     string         `json:"provider"`
-	FinishReason string         `json:"finish_reason"`
-	Error        string         `json:"error"`
-	Skills       []SkillUsage   `json:"skills"`
+	Answer       string       `json:"answer"`
+	Steps        []Step       `json:"steps"`
+	Provider     string       `json:"provider"`
+	FinishReason string       `json:"finish_reason"`
+	Error        string       `json:"error"`
+	Skills       []SkillUsage `json:"skills"`
 }
 
 // SkillUsage 是一次技能复用统计。
@@ -145,22 +145,22 @@ func Tools() []Tool {
 		{Type: "function", Function: ToolFunction{
 			Name:        "run_inspection",
 			Description: "触发一次平台巡检（基于 Agent 心跳与资源阈值），返回生成的风险清单。排查离线节点、高负载、磁盘风险时调用。",
-			Parameters: p("触发巡检", map[string]any{}),
+			Parameters:  p("触发巡检", map[string]any{}),
 		}},
 		{Type: "function", Function: ToolFunction{
 			Name:        "list_monitors",
 			Description: "列出服务监控（HTTP 拨测）配置及其状态。",
-			Parameters: p("列出监控", map[string]any{}),
+			Parameters:  p("列出监控", map[string]any{}),
 		}},
 		{Type: "function", Function: ToolFunction{
 			Name:        "check_monitor",
 			Description: "对指定服务监控立即执行一次拨测。",
-			Parameters: p("拨测", map[string]any{"name": str("监控名称或 URL")}, "name"),
+			Parameters:  p("拨测", map[string]any{"name": str("监控名称或 URL")}, "name"),
 		}},
 		{Type: "function", Function: ToolFunction{
 			Name:        "create_backup",
 			Description: "创建一个平台配置快照（备份），用于恢复配置。",
-			Parameters: p("创建备份", map[string]any{"name": str("可选，备份名称")}),
+			Parameters:  p("创建备份", map[string]any{"name": str("可选，备份名称")}),
 		}},
 		{Type: "function", Function: ToolFunction{
 			Name:        "agent_exec",
@@ -181,10 +181,10 @@ func Tools() []Tool {
 		{Type: "function", Function: ToolFunction{
 			Name:        "agent_kuboard_list",
 			Description: "列出某 Agent 节点上的 kuboard 资源（容器、工作负载等）。需要了解节点上的容器资源时调用。",
-			Parameters: p("列出 kuboard 资源", map[string]any{"agent_id": str("Agent 节点 ID")}, "agent_id"),
+			Parameters:  p("列出 kuboard 资源", map[string]any{"agent_id": str("Agent 节点 ID")}, "agent_id"),
 		}},
 		{Type: "function", Function: ToolFunction{
-			Name: "call_api",
+			Name:        "call_api",
 			Description: "调用平台任意 HTTP API，覆盖平台全部功能：K8S 集群/节点/工作负载/容器组/服务与路由/存储/配置与密钥/事件/自定义资源/清单部署、Helm 应用市场、镜像仓库、采集数据源、变更审批、审计日志、用户与角色、告警规则、监控模板、备份、日志导出等。路径以 /api/ 开头，query 可直接拼在 path 里。不确定路径时先调用 platform_api_catalog 查询可用接口与参数。K8S 写操作必须在 body 里带 confirm:true。通过进程内调用执行，沿用当前登录用户的权限，所有写操作自动记录审计。",
 			Parameters: p("调用平台 API", map[string]any{
 				"method":         map[string]any{"type": "string", "enum": []string{"GET", "POST", "PATCH", "PUT", "DELETE"}, "description": "HTTP 方法"},
@@ -196,7 +196,7 @@ func Tools() []Tool {
 		{Type: "function", Function: ToolFunction{
 			Name:        "platform_api_catalog",
 			Description: "查询平台 API 目录：返回可供 call_api 调用的接口、用途和参数说明。第一次操作不熟悉的模块前先调用一次；传入 module 可只看某个模块（k8s/registry/helm/collect/rbac/audit/ssh/agents/servers/monitors/alerts/backups/settings/change-plans/llm/diagnostics）。",
-			Parameters: p("查询 API 目录", map[string]any{"module": str("可选，模块名过滤")}),
+			Parameters:  p("查询 API 目录", map[string]any{"module": str("可选，模块名过滤")}),
 		}},
 		{Type: "function", Function: ToolFunction{
 			Name:        "search_skills",
@@ -212,8 +212,8 @@ func Tools() []Tool {
 			Parameters: p("保存技能", map[string]any{
 				"name":        str("技能名称，简洁明确（如「MySQL 慢查询排查」）"),
 				"description": str("何时使用这个技能"),
-				"keywords":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "检索关键词列表"},
-				"steps":      map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "步骤列表；可省略则自动取本次执行轨迹"},
+				"keywords":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "检索关键词列表"},
+				"steps":       map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "步骤列表；可省略则自动取本次执行轨迹"},
 			}, "name"),
 		}},
 		{Type: "function", Function: ToolFunction{
@@ -223,9 +223,9 @@ func Tools() []Tool {
 				"id":          str("技能 ID"),
 				"name":        str("新名称"),
 				"description": str("新描述"),
-				"keywords":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "新关键词列表"},
-				"steps":      map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "新步骤列表"},
-				"enabled":    map[string]any{"type": "boolean", "description": "启用/停用"},
+				"keywords":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "新关键词列表"},
+				"steps":       map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "新步骤列表"},
+				"enabled":     map[string]any{"type": "boolean", "description": "启用/停用"},
 			}, "id"),
 		}},
 	}

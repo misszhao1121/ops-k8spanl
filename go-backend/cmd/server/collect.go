@@ -153,10 +153,10 @@ func registerCollectorRoutes(r *httpapiRouter) {
 
 // CollectResult 是一次采集的汇总。
 type CollectResult struct {
-	Probed int      `json:"probed"`
-	Updated int     `json:"updated"`
-	Failed int      `json:"failed"`
-	Errors []string `json:"errors"`
+	Probed  int      `json:"probed"`
+	Updated int      `json:"updated"`
+	Failed  int      `json:"failed"`
+	Errors  []string `json:"errors"`
 }
 
 // runCollection 执行一次全量采集：按数据源探测并更新主机指标。

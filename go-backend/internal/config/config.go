@@ -12,17 +12,17 @@ import (
 
 // Config 是运行期配置。
 type Config struct {
-	Port          int
-	Host          string
-	DataDir       string
-	AdminPassword string
-	DemoMode      bool
-	AgentToken    string
-	MonitorOn     bool
-	K8SMutations  bool
+	Port            int
+	Host            string
+	DataDir         string
+	AdminPassword   string
+	DemoMode        bool
+	AgentToken      string
+	MonitorOn       bool
+	K8SMutations    bool
 	PrivateMonitors bool
-	LLMMasterKey  string
-	Env           map[string]string
+	LLMMasterKey    string
+	Env             map[string]string
 }
 
 // Load 读取 .env 并合并环境变量。

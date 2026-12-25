@@ -6,6 +6,7 @@ package dbconn
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -207,5 +208,57 @@ func TestDSNKinds(t *testing.T) {
 		if driver == "" || dsn == "" {
 			t.Errorf("%s DSN 为空", c.Kind)
 		}
+	}
+}
+
+// TestDSNMySQLMultiStatements 前端 SQL 工作台支持用分号分隔多条语句，
+// MySQL 驱动必须显式开启 multiStatements。
+func TestDSNMySQLMultiStatements(t *testing.T) {
+	c := Conn{Kind: KindMySQL, Host: "h", Port: 3306, Database: "d", Username: "u", Password: "p"}
+	_, dsn, err := c.dsn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dsn, "multiStatements=true") {
+		t.Errorf("MySQL DSN 应启用 multiStatements: %s", dsn)
+	}
+}
+
+// TestDSNPostgresPasswordEscaping 密码含空格/引号/@ 时不能破坏 DSN 解析。
+func TestDSNPostgresPasswordEscaping(t *testing.T) {
+	c := Conn{Kind: KindPostgres, Host: "h", Port: 5432, Database: "d",
+		Username: "u", Password: "p w@ss'word"}
+	_, dsn, err := c.dsn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// URL 格式：密码中的特殊字符必须被编码，不能原样出现
+	if strings.Contains(dsn, "p w@ss") {
+		t.Errorf("PostgreSQL DSN 密码未编码: %s", dsn)
+	}
+	if !strings.HasPrefix(dsn, "postgres://") {
+		t.Errorf("PostgreSQL DSN 应为 URL 格式: %s", dsn)
+	}
+}
+
+// TestDSNOptionsApplied 额外参数应追加到 DSN。
+func TestDSNOptionsApplied(t *testing.T) {
+	c := Conn{Kind: KindMySQL, Host: "h", Port: 3306, Database: "d", Username: "u",
+		Options: "tls=true; charset=utf8mb4"}
+	_, dsn, err := c.dsn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dsn, "tls=true") {
+		t.Errorf("Options 未应用到 MySQL DSN: %s", dsn)
+	}
+}
+
+// TestParseOptions 解析 k=v;k=v 形式。
+func TestParseOptions(t *testing.T) {
+	c := Conn{Options: "sslmode=require; connect_timeout=5;"}
+	o := c.parseOptions()
+	if o["sslmode"] != "require" || o["connect_timeout"] != "5" {
+		t.Errorf("parseOptions 结果错误: %v", o)
 	}
 }

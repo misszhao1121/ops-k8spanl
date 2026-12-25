@@ -145,15 +145,15 @@ func connFromBody(body map[string]any, id string) (dbconn.Conn, error) {
 	}
 	conn := dbconn.Conn{
 		ID: id, Name: name, Kind: kind,
-		Host: trim(body["host"], 300),
-		Port: intOfField(body["port"], 0),
-		Database: trim(body["database"], 200),
-		Username: trim(body["username"], 200),
-		Password: trim(body["password"], 500),
-		FilePath: trim(body["filePath"], 500),
+		Host:        trim(body["host"], 300),
+		Port:        intOfField(body["port"], 0),
+		Database:    trim(body["database"], 200),
+		Username:    trim(body["username"], 200),
+		Password:    trim(body["password"], 500),
+		FilePath:    trim(body["filePath"], 500),
 		ServiceName: trim(body["serviceName"], 200),
-		Options: trim(body["options"], 500),
-		Remark: trim(body["remark"], 500),
+		Options:     trim(body["options"], 500),
+		Remark:      trim(body["remark"], 500),
 	}
 	if kind != dbconn.KindSQLite && conn.Host == "" {
 		return dbconn.Conn{}, badRequest("请填写主机地址")

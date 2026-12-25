@@ -25,15 +25,15 @@ import (
 
 // SSHConfig 是 SSH 采集配置。
 type SSHConfig struct {
-	Host          string `json:"host"`
-	Port          int    `json:"port"`
-	User          string `json:"user"`
-	Password      string `json:"password"`
-	KeyPath       string `json:"keyPath"`
-	KeyContent    string `json:"keyContent"`
-	Timeout       int    `json:"timeout"`
-	Command       string `json:"command"`
-	ConnectTimeout int   `json:"connectTimeout"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	User           string `json:"user"`
+	Password       string `json:"password"`
+	KeyPath        string `json:"keyPath"`
+	KeyContent     string `json:"keyContent"`
+	Timeout        int    `json:"timeout"`
+	Command        string `json:"command"`
+	ConnectTimeout int    `json:"connectTimeout"`
 }
 
 // Metrics 是一次采集的结果。
@@ -245,7 +245,7 @@ func GrafanaQuery(cfg GrafanaConfig, expr, datasource, metricName, hostLabel str
 	}
 	body := map[string]any{
 		"queries": []any{map[string]any{
-			"refId": "A",
+			"refId":      "A",
 			"datasource": map[string]any{"uid": ds},
 			"expr":       expr,
 			"instant":    true,
@@ -483,9 +483,9 @@ func ZabbixMetrics(cfg ZabbixConfig, token string, hostIDs []string, itemKeys []
 		itemKeys = []string{"system.cpu.util", "vm.memory.util", "vfs.fs.size[/,pfree]"}
 	}
 	res, err := zabbixRPC(cfg, "item.get", map[string]any{
-		"output":    []string{"hostid", "key_", "lastvalue", "lastclock", "name"},
-		"hostids":  hostIDs,
-		"search":    map[string]any{"key_": itemKeys},
+		"output":      []string{"hostid", "key_", "lastvalue", "lastclock", "name"},
+		"hostids":     hostIDs,
+		"search":      map[string]any{"key_": itemKeys},
 		"searchByAny": true,
 	}, 3)
 	if err != nil {
@@ -498,9 +498,9 @@ func ZabbixMetrics(cfg ZabbixConfig, token string, hostIDs []string, itemKeys []
 
 // Store 管理采集数据源与私钥（持久化到 collect.json）。
 type Store struct {
-	dir     string
-	file    string
-	keyDir  string
+	dir    string
+	file   string
+	keyDir string
 }
 
 // NewStore 创建采集存储。
@@ -517,16 +517,16 @@ func NewStore(dataDir string) *Store {
 
 // Source 是一个采集数据源。
 type Source struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Token    string `json:"token"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	Token      string `json:"token"`
 	Datasource string `json:"datasource"`
-	HostLabel string `json:"hostLabel"`
-	Enabled  bool   `json:"enabled"`
+	HostLabel  string `json:"hostLabel"`
+	Enabled    bool   `json:"enabled"`
 }
 
 // KeyEntry 是一条私钥。

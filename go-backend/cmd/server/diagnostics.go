@@ -17,11 +17,11 @@ var startTime = time.Now()
 
 // 诊断分类（与 Node 版 CATEGORY 一致）。
 const (
-	diagRuntime   = "运行环境"
-	diagStorage   = "存储"
-	diagCred      = "凭据"
-	diagNetwork   = "网络"
-	diagCollect   = "采集"
+	diagRuntime = "运行环境"
+	diagStorage = "存储"
+	diagCred    = "凭据"
+	diagNetwork = "网络"
+	diagCollect = "采集"
 )
 
 // diagItem 是一条诊断结果（与 Node 版 item 结构一致）。
@@ -287,4 +287,3 @@ func listenAddr() string {
 
 // collectStore 引用（避免未使用告警）。
 var _ = collector.Source{}
-

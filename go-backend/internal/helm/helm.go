@@ -25,35 +25,35 @@ import (
 
 // Repo 是一个 Chart 仓库。
 type Repo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	URL         string `json:"url"`
-	Username    string `json:"username"`
-	Password    string `json:"password"`
-	ChartCount  int    `json:"chartCount"`
-	LastSyncAt  string `json:"lastSyncAt"`
-	LastError   string `json:"lastError"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	ChartCount int    `json:"chartCount"`
+	LastSyncAt string `json:"lastSyncAt"`
+	LastError  string `json:"lastError"`
 }
 
 // App 是已安装的 Helm 应用。
 type App struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	ReleaseName string `json:"releaseName"`
-	ChartName   string `json:"chartName"`
-	ChartVersion string `json:"chartVersion"`
-	Namespace   string `json:"namespace"`
-	Chart       string `json:"chart"`
-	Version     string `json:"version"`
-	RepoID      string `json:"repoId"`
-	RepoName    string `json:"repoName"`
-	ClusterID   string `json:"clusterId"`
-	Values      map[string]any `json:"values"`
-	Manifests   []AppManifest `json:"manifests"`
-	Status      string `json:"status"`
-	InstalledAt string `json:"installedAt"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	ReleaseName  string         `json:"releaseName"`
+	ChartName    string         `json:"chartName"`
+	ChartVersion string         `json:"chartVersion"`
+	Namespace    string         `json:"namespace"`
+	Chart        string         `json:"chart"`
+	Version      string         `json:"version"`
+	RepoID       string         `json:"repoId"`
+	RepoName     string         `json:"repoName"`
+	ClusterID    string         `json:"clusterId"`
+	Values       map[string]any `json:"values"`
+	Manifests    []AppManifest  `json:"manifests"`
+	Status       string         `json:"status"`
+	InstalledAt  string         `json:"installedAt"`
+	CreatedAt    string         `json:"createdAt"`
+	UpdatedAt    string         `json:"updatedAt"`
 }
 
 // AppManifest 是应用的一条已渲染清单。
@@ -83,7 +83,7 @@ type Chart struct {
 type Index struct {
 	Charts   []Chart `json:"charts"`
 	Count    int     `json:"count"`
-	IndexURL string `json:"indexUrl"`
+	IndexURL string  `json:"indexUrl"`
 }
 
 // FetchIndex 拉取并解析仓库 index.yaml。

@@ -17,12 +17,12 @@ import (
 
 // 节点调试 Pod 的标识（与 Node 版 k8s-api.js 保持一致，便于共用孤儿清扫）。
 const (
-	NodeDebugLabel    = "app"
-	NodeDebugValue    = "guanxing-node-debug"
-	nodeDebugAnnPurp  = "guanxing.io/purpose"
-	nodeDebugAnnBy    = "guanxing.io/created-by"
-	nodeDebugAnnValue = "node-terminal"
-	nodeDebugAnnByVal = "观星运维平台"
+	NodeDebugLabel     = "app"
+	NodeDebugValue     = "guanxing-node-debug"
+	nodeDebugAnnPurp   = "guanxing.io/purpose"
+	nodeDebugAnnBy     = "guanxing.io/created-by"
+	nodeDebugAnnValue  = "node-terminal"
+	nodeDebugAnnByVal  = "观星运维平台"
 	nodeDebugContainer = "debug"
 	nodeDebugHostMount = "host-root"
 	nodeDebugMaxAge    = 2 * time.Hour

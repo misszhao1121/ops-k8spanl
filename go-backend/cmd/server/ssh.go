@@ -7,8 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sync"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guanxing/ops/internal/agent"
@@ -103,14 +103,14 @@ func registerSSHRoutes(r *httpapiRouter) {
 			return map[string]any{"configured": false, "serverId": serverID}, nil
 		}
 		return map[string]any{
-			"configured": true,
-			"serverId":   serverID,
-			"host":       cfg.Host,
-			"port":       cfg.Port,
-			"user":       cfg.User,
+			"configured":  true,
+			"serverId":    serverID,
+			"host":        cfg.Host,
+			"port":        cfg.Port,
+			"user":        cfg.User,
 			"hasPassword": cfg.Password != "",
-			"hasKey":     cfg.KeyID != "" || cfg.KeyPath != "",
-			"keys":       sshHub.ListKeys(),
+			"hasKey":      cfg.KeyID != "" || cfg.KeyPath != "",
+			"keys":        sshHub.ListKeys(),
 		}, nil
 	})
 

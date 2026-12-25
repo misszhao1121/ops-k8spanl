@@ -70,7 +70,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		return map[string]any{
 			"clusters": views, "mutations": mutationsAllowed(),
-			"fileImport": cfg.Get("K8S_ALLOW_FILE_IMPORT") == "1",
+			"fileImport":    cfg.Get("K8S_ALLOW_FILE_IMPORT") == "1",
 			"exportEnabled": cfg.Get("K8S_ALLOW_EXPORT") == "1",
 		}, nil
 	})
@@ -211,9 +211,9 @@ func registerK8SRoutes(r *httpapiRouter) {
 			"namespace": meta.Namespace,
 			"remaining": meta.Remaining, "continueToken": meta.ContinueToken,
 			"metricsAvailable": meta.MetricsAvailable,
-			"serverTime": meta.ServerTime,
-			"cachedAt":   meta.CachedAt,
-			"stale":       meta.Stale,
+			"serverTime":       meta.ServerTime,
+			"cachedAt":         meta.CachedAt,
+			"stale":            meta.Stale,
 		}
 		return out, nil
 	})
@@ -556,7 +556,8 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- CRD 列表 ----
-	r.GET("/api/k8s/clusters/:id/crds", func(c *ctxT) (any, error) {		rec := k8sStore.Find(c.Params["id"])
+	r.GET("/api/k8s/clusters/:id/crds", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
 		}
@@ -897,7 +898,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 			"namespace": ticket.Namespace, "pod": ticket.Pod,
 			"container": ticket.Container, "shell": ticket.Shell,
 			"command": strings.Join(ticket.Command, " "),
-			"tty": ticket.TTY, "cols": ticket.Cols, "rows": ticket.Rows,
+			"tty":     ticket.TTY, "cols": ticket.Cols, "rows": ticket.Rows,
 			"clusterId": rec.ID,
 		}
 		if kind == "node" {

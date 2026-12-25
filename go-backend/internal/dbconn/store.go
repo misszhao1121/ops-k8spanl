@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,11 +34,11 @@ import (
 type Kind string
 
 const (
-	KindMySQL    Kind = "mysql"
-	KindPostgres Kind = "postgres"
-	KindOracle   Kind = "oracle"
+	KindMySQL     Kind = "mysql"
+	KindPostgres  Kind = "postgres"
+	KindOracle    Kind = "oracle"
 	KindSQLServer Kind = "sqlserver"
-	KindSQLite   Kind = "sqlite"
+	KindSQLite    Kind = "sqlite"
 )
 
 // Conn 是一条数据库连接配置。
@@ -55,8 +56,8 @@ type Conn struct {
 	// Oracle 的 Service Name / SID
 	ServiceName string `json:"serviceName,omitempty"`
 	// 额外参数（如 SSL mode、charset），格式 k=v;k=v
-	Options  string `json:"options,omitempty"`
-	Remark   string `json:"remark,omitempty"`
+	Options   string `json:"options,omitempty"`
+	Remark    string `json:"remark,omitempty"`
 	CreatedAt string `json:"createdAt"`
 }
 
@@ -71,8 +72,28 @@ func (c Conn) Public() map[string]any {
 	}
 }
 
+// parseOptions 解析「k=v;k=v」形式的额外参数。
+func (c Conn) parseOptions() map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(c.Options, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if i := strings.Index(part, "="); i > 0 {
+			out[strings.TrimSpace(part[:i])] = strings.TrimSpace(part[i+1:])
+		}
+	}
+	return out
+}
+
 // dsn 构造驱动 DSN。
+//
+//   - MySQL 启用 multiStatements（前端 SQL 工作台支持用分号分隔多条语句）
+//   - PostgreSQL 用 URL 格式，密码/用户名经 URL 编码，含空格或特殊字符也不会解析错位
+//   - Options 字段「k=v;k=v」追加为驱动参数
 func (c Conn) dsn() (driver string, dsn string, err error) {
+	opts := c.parseOptions()
 	switch c.Kind {
 	case KindMySQL:
 		driver = "mysql"
@@ -80,16 +101,37 @@ func (c Conn) dsn() (driver string, dsn string, err error) {
 		if port == 0 {
 			port = 3306
 		}
-		dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=Local&timeout=10s",
-			c.Username, c.Password, c.Host, port, c.Database)
+		params := url.Values{}
+		params.Set("charset", "utf8mb4")
+		params.Set("parseTime", "true")
+		params.Set("loc", "Local")
+		params.Set("timeout", "10s")
+		params.Set("multiStatements", "true")
+		for k, v := range opts {
+			params.Set(k, v)
+		}
+		dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?%s",
+			c.Username, c.Password, c.Host, port, c.Database, params.Encode())
 	case KindPostgres:
 		driver = "postgres"
 		port := c.Port
 		if port == 0 {
 			port = 5432
 		}
-		dsn = fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=disable connect_timeout=10",
-			c.Host, port, c.Username, c.Password, c.Database)
+		u := url.URL{
+			Scheme: "postgres",
+			User:   url.UserPassword(c.Username, c.Password),
+			Host:   fmt.Sprintf("%s:%d", c.Host, port),
+			Path:   c.Database,
+		}
+		params := url.Values{}
+		params.Set("sslmode", "disable")
+		params.Set("connect_timeout", "10")
+		for k, v := range opts {
+			params.Set(k, v)
+		}
+		u.RawQuery = params.Encode()
+		dsn = u.String()
 	case KindOracle:
 		driver = "oracle"
 		port := c.Port
@@ -103,16 +145,39 @@ func (c Conn) dsn() (driver string, dsn string, err error) {
 		if svc == "" {
 			return "", "", fmt.Errorf("Oracle 连接需要填写服务名（Service Name）")
 		}
-		dsn = fmt.Sprintf("oracle://%s:%s@%s:%d/%s?CONNECT_TIMEOUT=10",
-			c.Username, c.Password, c.Host, port, svc)
+		u := url.URL{
+			Scheme: "oracle",
+			User:   url.UserPassword(c.Username, c.Password),
+			Host:   fmt.Sprintf("%s:%d", c.Host, port),
+			Path:   svc,
+		}
+		params := url.Values{}
+		params.Set("CONNECT_TIMEOUT", "10")
+		for k, v := range opts {
+			params.Set(k, v)
+		}
+		u.RawQuery = params.Encode()
+		dsn = u.String()
 	case KindSQLServer:
 		driver = "sqlserver"
 		port := c.Port
 		if port == 0 {
 			port = 1433
 		}
-		dsn = fmt.Sprintf("sqlserver://%s:%s@%s:%d?database=%s&connection timeout=10&encrypt=disable",
-			c.Username, c.Password, c.Host, port, c.Database)
+		u := url.URL{
+			Scheme: "sqlserver",
+			User:   url.UserPassword(c.Username, c.Password),
+			Host:   fmt.Sprintf("%s:%d", c.Host, port),
+		}
+		params := url.Values{}
+		params.Set("database", c.Database)
+		params.Set("connection timeout", "10")
+		params.Set("encrypt", "disable")
+		for k, v := range opts {
+			params.Set(k, v)
+		}
+		u.RawQuery = params.Encode()
+		dsn = u.String()
 	case KindSQLite:
 		driver = "sqlite"
 		if strings.TrimSpace(c.FilePath) == "" {

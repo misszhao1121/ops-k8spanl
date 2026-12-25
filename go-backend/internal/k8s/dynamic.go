@@ -14,10 +14,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/restmapper"
 )
 
@@ -42,11 +42,11 @@ func (m *Client) dynamicFor(cluster Cluster) (dynamic.Interface, *restmapper.Def
 
 // ResourceInfo 描述一个可操作的资源类型。
 type ResourceInfo struct {
-	Kind       string `json:"kind"`
-	Resource   string `json:"resource"`
-	Group      string `json:"group"`
-	Version    string `json:"version"`
-	Namespaced bool   `json:"namespaced"`
+	Kind       string   `json:"kind"`
+	Resource   string   `json:"resource"`
+	Group      string   `json:"group"`
+	Version    string   `json:"version"`
+	Namespaced bool     `json:"namespaced"`
 	Verbs      []string `json:"verbs"`
 }
 
@@ -445,9 +445,9 @@ func (m *Client) PodLogs(cluster Cluster, namespace, pod, container string, tail
 	}
 	tail := int64(tailLines)
 	opts := &corev1.PodLogOptions{
-		Container:  container,
+		Container: container,
 		TailLines: &tail,
-		Previous:   previous,
+		Previous:  previous,
 	}
 	req := cs.CoreV1().Pods(namespace).GetLogs(pod, opts)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

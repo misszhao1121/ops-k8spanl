@@ -432,12 +432,12 @@ func runHostCollection() *HostCollectResult {
 			go func(s map[string]any, id string, cfg map[string]any) {
 				defer wg.Done()
 				sc := sshConfigOf(s, cfg, res)
-			// 自定义探测命令（Node: collect.ssh.command），SSHProbe 已支持 cfg.Command
-			sc.Command = trim(cfg["command"], 2000)
-			if sshc, ok := cfg["ssh"].(map[string]any); ok {
-				sc.Command = trim(sshc["command"], 2000)
-			}
-			m := collector.SSHProbe(sc)
+				// 自定义探测命令（Node: collect.ssh.command），SSHProbe 已支持 cfg.Command
+				sc.Command = trim(cfg["command"], 2000)
+				if sshc, ok := cfg["ssh"].(map[string]any); ok {
+					sc.Command = trim(sshc["command"], 2000)
+				}
+				m := collector.SSHProbe(sc)
 				mu.Lock()
 				outcomes = append(outcomes, outcome{srv: s, id: id, m: m, ok: m.OK, note: m.Error})
 				mu.Unlock()
@@ -576,8 +576,9 @@ func collectDueHosts() bool {
 // startCollectScheduler 启动主机采集定时器（对应 Node server.js:1120）。
 //
 // 环境变量：
-//   COLLECT_ENABLED=0  关闭自动采集
-//   COLLECT_INTERVAL   调度间隔秒数，默认 60（Node 用 Math.max(30, value||60)）
+//
+//	COLLECT_ENABLED=0  关闭自动采集
+//	COLLECT_INTERVAL   调度间隔秒数，默认 60（Node 用 Math.max(30, value||60)）
 func startCollectScheduler() {
 	if cfg.Get("COLLECT_ENABLED") == "0" {
 		logPlatform("collector", "自动采集已关闭（COLLECT_ENABLED=0）")

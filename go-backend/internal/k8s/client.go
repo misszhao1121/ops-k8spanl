@@ -26,17 +26,17 @@ import (
 
 // Cluster 是一个集群接入配置。
 type Cluster struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Server      string `json:"server"`
-	Kubeconfig  string `json:"kubeconfig"`
-	Context     string `json:"context"`
-	Namespace   string `json:"namespace"`
-	BaseDir     string `json:"baseDir,omitempty"`
-	Remark      string `json:"remark,omitempty"`
-	Enabled     bool   `json:"enabled,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Server     string `json:"server"`
+	Kubeconfig string `json:"kubeconfig"`
+	Context    string `json:"context"`
+	Namespace  string `json:"namespace"`
+	BaseDir    string `json:"baseDir,omitempty"`
+	Remark     string `json:"remark,omitempty"`
+	Enabled    bool   `json:"enabled,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
 	// 连通性探测结果（由 test / 接入时 probe 写回，前端「连接状态」列依赖这三项）
 	LastCheck   any    `json:"lastCheck"`
 	LastError   string `json:"lastError"`
@@ -46,22 +46,22 @@ type Cluster struct {
 // View 是集群的脱敏视图（不返回 kubeconfig 明文）。
 // 字段与 Node 版 k8s-api.js 的 viewOf() 完全一致。
 type View struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Remark      string   `json:"remark"`
-	Context     string   `json:"context"`
-	Namespace   string   `json:"namespace"`
-	CreatedAt   string   `json:"createdAt"`
-	UpdatedAt   string   `json:"updatedAt"`
-	LastCheck   any      `json:"lastCheck"`
-	LastError   string   `json:"lastError"`
-	LastVersion string   `json:"lastVersion"`
-	Server      string   `json:"server"`
-	Contexts    []any    `json:"contexts"`
-	Auth        string   `json:"auth"`
-	Insecure    bool     `json:"insecure"`
-	Protocol    string   `json:"protocol"`
-	PlainHTTP   bool     `json:"plainHttp"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Remark      string `json:"remark"`
+	Context     string `json:"context"`
+	Namespace   string `json:"namespace"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	LastCheck   any    `json:"lastCheck"`
+	LastError   string `json:"lastError"`
+	LastVersion string `json:"lastVersion"`
+	Server      string `json:"server"`
+	Contexts    []any  `json:"contexts"`
+	Auth        string `json:"auth"`
+	Insecure    bool   `json:"insecure"`
+	Protocol    string `json:"protocol"`
+	PlainHTTP   bool   `json:"plainHttp"`
 }
 
 // View 返回脱敏视图（含 kubeconfig 摘要信息）。
@@ -93,12 +93,12 @@ func (c Cluster) View() View {
 
 // KubeconfigInfo 是 kubeconfig 的解析结果。
 type KubeconfigInfo struct {
-	Server        string
+	Server         string
 	CurrentContext string
-	Contexts      []any
-	Auth          string
-	Insecure      bool
-	Protocol      string
+	Contexts       []any
+	Auth           string
+	Insecure       bool
+	Protocol       string
 }
 
 // KubeconfigInfo 返回集群 kubeconfig 的摘要信息。
@@ -117,7 +117,7 @@ func parseKubeconfig(raw, baseDir string) (*KubeconfigInfo, error) {
 			Name    string `yaml:"name"`
 			Cluster struct {
 				Server                string `yaml:"server"`
-				CertificateAuthority string `yaml:"certificate-authority"`
+				CertificateAuthority  string `yaml:"certificate-authority"`
 				InsecureSkipTLSVerify bool   `yaml:"insecure-skip-tls-verify"`
 			} `yaml:"cluster"`
 		} `yaml:"clusters"`
@@ -194,9 +194,9 @@ func NewStore(dataDir string) *Store {
 }
 
 type clustersFile struct {
-	Version  int       `json:"version"`
-	UpdatedAt string   `json:"updatedAt"`
-	Clusters []Cluster `json:"clusters"`
+	Version   int       `json:"version"`
+	UpdatedAt string    `json:"updatedAt"`
+	Clusters  []Cluster `json:"clusters"`
 }
 
 // List 返回全部集群。
@@ -223,9 +223,9 @@ func (s *Store) read() []Cluster {
 
 func (s *Store) write(clusters []Cluster) {
 	doc := clustersFile{
-		Version: 1,
+		Version:   1,
 		UpdatedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		Clusters: clusters,
+		Clusters:  clusters,
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -296,9 +296,9 @@ func (s *Store) Remove(id string) bool {
 
 // Client 缓存集群的 clientset。
 type Client struct {
-	store    *Store
-	mu       sync.Mutex
-	clients  map[string]*cachedClient
+	store     *Store
+	mu        sync.Mutex
+	clients   map[string]*cachedClient
 	allowHTTP bool
 }
 
@@ -519,8 +519,6 @@ func totalRestarts(p corev1.Pod) int32 {
 	}
 	return n
 }
-
-
 
 func podStartTime(p corev1.Pod) string {
 	if p.Status.StartTime != nil {

@@ -10,12 +10,12 @@ import (
 
 func TestNormalizeBaseURL(t *testing.T) {
 	cases := map[string]string{
-		"https://api.moonshot.cn":            "https://api.moonshot.cn",
-		"https://api.moonshot.cn/":           "https://api.moonshot.cn",
-		"https://api.moonshot.cn/v1":         "https://api.moonshot.cn",
-		"https://api.moonshot.cn/v1/":        "https://api.moonshot.cn",
+		"https://api.moonshot.cn":                     "https://api.moonshot.cn",
+		"https://api.moonshot.cn/":                    "https://api.moonshot.cn",
+		"https://api.moonshot.cn/v1":                  "https://api.moonshot.cn",
+		"https://api.moonshot.cn/v1/":                 "https://api.moonshot.cn",
 		"https://api.moonshot.cn/v1/chat/completions": "https://api.moonshot.cn",
-		"http://127.0.0.1:19999":            "http://127.0.0.1:19999",
+		"http://127.0.0.1:19999":                      "http://127.0.0.1:19999",
 	}
 	for in, want := range cases {
 		if got := NormalizeBaseURL(in); got != want {

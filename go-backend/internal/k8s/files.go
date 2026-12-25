@@ -93,12 +93,12 @@ func SafeContainerPath(raw string) (string, error) {
 
 // FileEntry 是容器内的一个文件/目录。
 type FileEntry struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	Size int64  `json:"size"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Kind  string `json:"kind"`
+	Size  int64  `json:"size"`
 	MTime any    `json:"mtime"`
-	Mode string `json:"mode"`
+	Mode  string `json:"mode"`
 }
 
 // ListContainerFiles 列出容器内目录内容（与 Node 版 /files 一致）。

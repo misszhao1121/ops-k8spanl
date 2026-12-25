@@ -14,8 +14,8 @@ import (
 // Deps 是 Agent 依赖的回调集合（由主程序注入）。
 type Deps struct {
 	// Data 提供平台数据快照（只读）。
-	Servers []map[string]any
-	Alerts  []map[string]any
+	Servers  []map[string]any
+	Alerts   []map[string]any
 	Monitors []map[string]any
 
 	// RunInspection 触发巡检，返回风险清单。

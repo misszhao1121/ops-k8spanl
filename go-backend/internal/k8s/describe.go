@@ -117,8 +117,8 @@ func (m *Client) Metrics(cluster Cluster) (map[string]any, error) {
 					}
 				}
 				podUsage[key] = map[string]any{
-					"cpuM":      cpuMillis(fmt.Sprint(usage["cpu"])),
-					"mem":       memBytes(fmt.Sprint(usage["memory"])),
+					"cpuM":       cpuMillis(fmt.Sprint(usage["cpu"])),
+					"mem":        memBytes(fmt.Sprint(usage["memory"])),
 					"containers": containers,
 				}
 			}
@@ -188,8 +188,8 @@ func (m *Client) Describe(cluster Cluster, kind, namespace, name string) (map[st
 	}
 
 	return map[string]any{
-		"object": obj,
-		"yaml":   ToYAML(obj),
+		"object":  obj,
+		"yaml":    ToYAML(obj),
 		"related": related,
 		"events":  events,
 	}, nil

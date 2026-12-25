@@ -33,14 +33,14 @@ type Column struct {
 
 // QueryResult 是一次 SQL 执行的结果。
 type QueryResult struct {
-	Columns    []Column `json:"columns"`
-	Rows       [][]any  `json:"rows"`
-	RowCount   int      `json:"rowCount"`
-	Truncated  bool     `json:"truncated"`
-	ElapsedMs  int64    `json:"elapsedMs"`
-	Statement  string   `json:"statement"`
-	IsMutation bool     `json:"isMutation"`
-	RowsAffected int64  `json:"rowsAffected,omitempty"`
+	Columns      []Column `json:"columns"`
+	Rows         [][]any  `json:"rows"`
+	RowCount     int      `json:"rowCount"`
+	Truncated    bool     `json:"truncated"`
+	ElapsedMs    int64    `json:"elapsedMs"`
+	Statement    string   `json:"statement"`
+	IsMutation   bool     `json:"isMutation"`
+	RowsAffected int64    `json:"rowsAffected,omitempty"`
 }
 
 // Query 执行一条 SQL（查询或写操作统一入口）。

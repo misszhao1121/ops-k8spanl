@@ -12,10 +12,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // ShellCandidates 是允许的 shell（与 Node 版 SHELL_CANDIDATES 一致）。
@@ -208,9 +208,9 @@ func (m *Client) ExecStream(cluster Cluster, ticket *ExecTicket, stdin io.Reader
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
-		Stdin:  stdin,
-		Stdout: stdout,
-		Stderr: stderr,
+		Stdin:             stdin,
+		Stdout:            stdout,
+		Stderr:            stderr,
 		Tty:               ticket.TTY,
 		TerminalSizeQueue: newSizeQueue(resize),
 	})

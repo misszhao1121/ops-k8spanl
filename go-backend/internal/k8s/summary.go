@@ -9,9 +9,9 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -21,7 +21,7 @@ type batchJobList = []batchv1.Job
 type batchCronList = []batchv1.CronJob
 
 // 便于调用：把切���转成别名类型
-func jobsOf(l []batchv1.Job) batchJobList { return batchJobList(l) }
+func jobsOf(l []batchv1.Job) batchJobList       { return batchJobList(l) }
 func cronsOf(l []batchv1.CronJob) batchCronList { return batchCronList(l) }
 
 // strconvParseInt 解析整数
@@ -231,17 +231,17 @@ func (m *Client) Summary(cluster Cluster) (map[string]any, error) {
 		"health": map[string]any{
 			"nodes": len(nodeList), "nodesReady": nodesReady,
 			"nodesSchedulingDisabled": schedDisabled,
-			"pods":  len(pods.Items), "podsRunning": podsRunning,
+			"pods":                    len(pods.Items), "podsRunning": podsRunning,
 			"podsAbnormal": podsAbnormal,
-			"namespaces": len(nsDoc.Items), "services": len(svcs.Items),
+			"namespaces":   len(nsDoc.Items), "services": len(svcs.Items),
 			"ingresses": len(ings.Items), "pvcs": len(pvcs.Items),
 			"pvcsPending": pvcsPending, "warnings": warnings,
 			"metricsAvailable": metricsAvailable(cs), "storageClasses": len(scs.Items),
 		},
-		"capacity": cap,
-		"requests": requests,
-		"usage":   map[string]any{"cpuM": 0, "mem": 0},
-		"nodes":   nodeList,
+		"capacity":   cap,
+		"requests":   requests,
+		"usage":      map[string]any{"cpuM": 0, "mem": 0},
+		"nodes":      nodeList,
 		"namespaces": nsRows,
 		"workloads":  workloads,
 		"phaseCount": phaseCount,

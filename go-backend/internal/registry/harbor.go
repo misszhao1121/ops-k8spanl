@@ -128,8 +128,8 @@ func (c *Client) HarborRepos(project string, page, pageSize int) ([]map[string]a
 			repoPath = full
 		}
 		out = append(out, map[string]any{
-			"name":          repoPath,      // 项目内路径（如 exam-system-api 或 project-zot/zot）
-			"fullName":      full,          // 完整仓库名（含项目前缀，用于 /v2/ 拉取）
+			"name":          repoPath, // 项目内路径（如 exam-system-api 或 project-zot/zot）
+			"fullName":      full,     // 完整仓库名（含项目前缀，用于 /v2/ 拉取）
 			"project":       project,
 			"artifactCount": r["artifact_count"],
 			"pullCount":     r["pull_count"],

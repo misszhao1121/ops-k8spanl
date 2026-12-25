@@ -75,9 +75,9 @@ func registerLLMRoutes(r *httpapiRouter) {
 			"id": makeID("llm"), "name": name, "kind": kind,
 			"api_key_encrypted": enc, "base_url": baseURL, "model": model,
 			"temperature": boundFloat(body["temperature"], 0, 2, 0.7),
-			"timeout_sec":  int(boundFloat(body["timeout_sec"], 5, 300, 60)),
-			"is_active":    boolOf(body["is_active"]),
-			"created_at":   db.NowISO(),
+			"timeout_sec": int(boundFloat(body["timeout_sec"], 5, 300, 60)),
+			"is_active":   boolOf(body["is_active"]),
+			"created_at":  db.NowISO(),
 		}
 		d.Lock()
 		d.LLMProviders = append([]store.Row{rec}, d.LLMProviders...)
@@ -234,7 +234,8 @@ func registerLLMRoutes(r *httpapiRouter) {
 				"rate": rate,
 			})
 		}
-		return map[string]any{"skills": out}, nil	})
+		return map[string]any{"skills": out}, nil
+	})
 
 	r.POST("/api/llm/skills", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
@@ -284,7 +285,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 			out = append(out, map[string]any{
 				"id": m.Skill.ID, "name": m.Skill.Name, "description": m.Skill.Description,
 				"keywords": m.Skill.Keywords, "steps": m.Skill.Steps,
-				"score": float64(int(m.Score*100+0.5)) / 100,
+				"score":     float64(int(m.Score*100+0.5)) / 100,
 				"use_count": m.Skill.UseCount, "success_count": m.Skill.SuccessCount,
 			})
 		}

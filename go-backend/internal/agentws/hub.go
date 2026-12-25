@@ -70,7 +70,7 @@ func NewHub(token, dataDir string, logf func(string, ...any)) *Hub {
 		logf:    logf,
 		upgrader: websocket.Upgrader{
 			Subprotocols: []string{"gx-agent.v1"},
-			CheckOrigin: func(r *http.Request) bool { return true },
+			CheckOrigin:  func(r *http.Request) bool { return true },
 		},
 	}
 }
@@ -233,7 +233,7 @@ func (h *Hub) handleMessage(agentID, raw string) {
 		h.mu.Lock()
 		if c, ok := h.conns[agentID]; ok {
 			c.Meta = map[string]any{
-				"agentId":   agentID,
+				"agentId":  agentID,
 				"hostname": fmt.Sprint(msg["hostname"]),
 				"ip":       fmt.Sprint(msg["ip"]),
 				"os":       fmt.Sprint(msg["os"]),
@@ -351,13 +351,13 @@ func (h *Hub) List() []AgentInfo {
 	out := []AgentInfo{}
 	for id, c := range h.conns {
 		out = append(out, AgentInfo{
-			AgentID: id,
-			Hostname: fmt.Sprint(c.Meta["hostname"]),
-			IP:       fmt.Sprint(c.Meta["ip"]),
-			OS:       fmt.Sprint(c.Meta["os"]),
-			Arch:     fmt.Sprint(c.Meta["arch"]),
-			Version:  fmt.Sprint(c.Meta["version"]),
-			Online:   true,
+			AgentID:     id,
+			Hostname:    fmt.Sprint(c.Meta["hostname"]),
+			IP:          fmt.Sprint(c.Meta["ip"]),
+			OS:          fmt.Sprint(c.Meta["os"]),
+			Arch:        fmt.Sprint(c.Meta["arch"]),
+			Version:     fmt.Sprint(c.Meta["version"]),
+			Online:      true,
 			ConnectedAt: c.ConnectedAt.UTC().Format(time.RFC3339),
 			LastSeenAt:  c.LastSeen.UTC().Format(time.RFC3339),
 			Meta:        c.Meta,

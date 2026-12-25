@@ -1,7 +1,8 @@
 // 观星运维平台 · Go 版服务端
 //
 // 目标：与 Node 版（server.js）保持完全一致的 HTTP API 契约与数据结构，
-//       从而前端无需任何改动即可切换到 Go 版。
+//
+//	从而前端无需任何改动即可切换到 Go 版。
 package main
 
 import (
@@ -25,9 +26,9 @@ import (
 )
 
 var (
-	cfg      *config.Config
-	d        *db.DB
-	auth     *httpapi.Auth
+	cfg       *config.Config
+	d         *db.DB
+	auth      *httpapi.Auth
 	startedAt = time.Now()
 )
 
@@ -237,8 +238,8 @@ func registerRoutes(r *httpapi.Router) {
 	// ---- 健康与登录 ----
 	r.GET("/api/health", func(c *httpapi.Ctx) (any, error) {
 		return map[string]any{
-			"ok":             true,
-			"time":           db.NowISO(),
+			"ok":            true,
+			"time":          db.NowISO(),
 			"uptimeSeconds": int(time.Since(startedAt).Seconds()),
 		}, nil
 	})
@@ -386,21 +387,21 @@ func publicState() map[string]any {
 		servers = append(servers, row)
 	}
 	return map[string]any{
-		"servers":     servers,
-		"alerts":      d.Alerts,
-		"monitors":    d.Monitors,
-		"templates":   d.Templates,
-		"rules":       d.Rules,
-		"inspections": d.Inspections,
-		"backups":     d.Backups,
-		"logs":        d.Logs,
-		"settings":    settings,
-		"metrics":     metrics,
+		"servers":       servers,
+		"alerts":        d.Alerts,
+		"monitors":      d.Monitors,
+		"templates":     d.Templates,
+		"rules":         d.Rules,
+		"inspections":   d.Inspections,
+		"backups":       d.Backups,
+		"logs":          d.Logs,
+		"settings":      settings,
+		"metrics":       metrics,
 		"llm_providers": d.LLMProviders,
 		"llm_skills":    d.LLMSkills,
-		"version":      version,
-		"createdAt":    createdAt,
-		"k8sClusters":  clusters,
+		"version":       version,
+		"createdAt":     createdAt,
+		"k8sClusters":   clusters,
 		"meta": map[string]any{
 			"demo":            cfg.DemoMode,
 			"uptimeSeconds":   int(time.Since(startedAt).Seconds()),
@@ -465,21 +466,21 @@ func dashboard() map[string]any {
 		}
 	}
 	return map[string]any{
-		"serverCount":       len(d.Servers),
-		"online":            0,
-		"offline":           len(d.Servers),
-		"serviceCount":      len(d.Monitors),
-		"serviceEnabled":    0,
-		"serviceHealthy":    0,
-		"openAlerts":        len(open),
-		"criticalAlerts":    critical,
-		"warningAlerts":     warning,
-		"riskCount":         0,
-		"summaryHealth":     100,
-		"lastEvents":        d.Logs,
-		"highLoad":          []store.Row{},
-		"alerts":            open,
-		"inspections":       d.Inspections,
+		"serverCount":    len(d.Servers),
+		"online":         0,
+		"offline":        len(d.Servers),
+		"serviceCount":   len(d.Monitors),
+		"serviceEnabled": 0,
+		"serviceHealthy": 0,
+		"openAlerts":     len(open),
+		"criticalAlerts": critical,
+		"warningAlerts":  warning,
+		"riskCount":      0,
+		"summaryHealth":  100,
+		"lastEvents":     d.Logs,
+		"highLoad":       []store.Row{},
+		"alerts":         open,
+		"inspections":    d.Inspections,
 		"alertDistribution": map[string]any{
 			"critical": critical, "warning": warning,
 			"resolved": resolved, "acknowledged": acknowledged,

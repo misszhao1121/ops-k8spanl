@@ -64,14 +64,14 @@ type Plan struct {
 
 // RiskyActions 是需要审批的高风险变更类型。
 var RiskyActions = map[string]string{
-	"delete":          "删除资源",
-	"scale":           "调整副本数",
-	"restart":         "重启工作负载",
-	"drain":           "驱逐节点",
+	"delete":           "删除资源",
+	"scale":            "调整副本数",
+	"restart":          "重启工作负载",
+	"drain":            "驱逐节点",
 	"delete-namespace": "删除命名空间",
-	"rollback":        "回滚发布",
-	"scale-node":      "调整节点规格",
-	"rotate-secret":   "轮换密钥",
+	"rollback":         "回滚发布",
+	"scale-node":       "调整节点规格",
+	"rotate-secret":    "轮换密钥",
 }
 
 // Store 管理审计与变更单。

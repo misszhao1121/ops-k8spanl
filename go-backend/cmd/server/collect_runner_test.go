@@ -13,8 +13,8 @@ import (
 
 func TestCollectModeOf(t *testing.T) {
 	cases := []struct {
-		name    string
-		collect map[string]any
+		name     string
+		collect  map[string]any
 		wantMode string
 		wantEnab bool
 	}{

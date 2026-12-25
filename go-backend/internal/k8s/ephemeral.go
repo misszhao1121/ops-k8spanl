@@ -138,7 +138,7 @@ func (m *Client) ListEphemeral(cluster Cluster, namespace, pod string) (map[stri
 			"name": c.Name, "image": c.Image, "target": target,
 			"command": c.Command, "state": st["state"],
 			"stateMessage": fmt.Sprint(st["stateMessage"]),
-			"ready": st["ready"], "startedAt": fmt.Sprint(st["startedAt"]),
+			"ready":        st["ready"], "startedAt": fmt.Sprint(st["startedAt"]),
 		})
 	}
 	return map[string]any{"containers": containers}, nil

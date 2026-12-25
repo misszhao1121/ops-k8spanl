@@ -122,6 +122,6 @@ func intOf(v any) int {
 }
 
 // 错误构造辅助。
-func badRequest(msg string) error { return httpapi.Errf(400, msg) }
-func notFound(msg string) error  { return httpapi.Errf(404, msg) }
+func badRequest(msg string) error           { return httpapi.Errf(400, msg) }
+func notFound(msg string) error             { return httpapi.Errf(404, msg) }
 func httpapiErr(code int, msg string) error { return httpapi.Errf(code, msg) }

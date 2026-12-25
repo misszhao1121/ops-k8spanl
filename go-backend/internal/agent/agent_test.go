@@ -14,10 +14,10 @@ import (
 
 // stubLLM 搭建一个可编排的假大模型：按脚本依次返回响应。
 type stubLLM struct {
-	mu       sync.Mutex
+	mu        sync.Mutex
 	responses []string
-	calls    int
-	lastBody map[string]any
+	calls     int
+	lastBody  map[string]any
 }
 
 func (s *stubLLM) handler(w http.ResponseWriter, r *http.Request) {

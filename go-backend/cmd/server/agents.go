@@ -53,9 +53,9 @@ func registerAgentRoutes(r *httpapiRouter) {
 		}
 		return map[string]any{
 			"agents": out, "pending": pendingOut,
-			"stats": stats,
+			"stats":           stats,
 			"tokenConfigured": agentHub.TokenConfigured(),
-			"actions": agentActions(),
+			"actions":         agentActions(),
 		}, nil
 	})
 
