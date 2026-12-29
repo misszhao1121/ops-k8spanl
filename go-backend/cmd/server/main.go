@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -13,8 +14,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/guanxing/ops/internal/config"
@@ -158,6 +161,31 @@ func main() {
 		}
 		handler.ServeHTTP(w, req)
 	})
+
+	// 优雅退出：收到 SIGINT / SIGTERM（Ctrl+C、看门狗重启、计划任务停止）时，
+	// 停止接收新请求、等待在途请求完成，并把内存中的审计事件落盘。
+	stopAudit := make(chan struct{})
+	if auditStore != nil {
+		auditStore.StartAutoFlush(3*time.Second, stopAudit)
+	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		sig := <-sigCh
+		log.Printf("[服务] 收到信号 %v，开始优雅退出", sig)
+		// 停止接收新连接
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("[服务] 关闭 HTTP 服务超时: %v", err)
+		}
+		// 落盘审计事件
+		close(stopAudit)
+		if auditStore != nil {
+			auditStore.Flush()
+		}
+		log.Printf("[服务] 已优雅退出")
+	}()
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("服务异常退出: %v", err)

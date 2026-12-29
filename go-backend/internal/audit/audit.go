@@ -79,6 +79,11 @@ type Store struct {
 	mu        sync.Mutex
 	auditFile string
 	planFile  string
+	// events 缓存审计事件，避免每次写入都全量读文件再全量写回。
+	// nil 表示尚未从磁盘加载（首次使用时加载）。
+	events []Event
+	// eventsDirty 标记缓存是否有未落盘的变更。
+	eventsDirty bool
 }
 
 // NewStore 创建审计存储。
@@ -90,32 +95,74 @@ func NewStore(dataDir string) *Store {
 }
 
 func (s *Store) readEvents() []Event {
+	if s.events != nil {
+		return s.events
+	}
 	raw, err := os.ReadFile(s.auditFile)
 	if err != nil {
-		return []Event{}
+		s.events = []Event{}
+		return s.events
 	}
 	var doc struct {
 		Events []Event `json:"events"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return []Event{}
+		s.events = []Event{}
+		return s.events
 	}
 	if doc.Events == nil {
-		return []Event{}
+		s.events = []Event{}
+		return s.events
 	}
-	return doc.Events
+	s.events = doc.Events
+	return s.events
 }
 
 func (s *Store) writeEvents(events []Event) {
 	if len(events) > 5000 {
 		events = events[:5000]
 	}
+	s.events = events
 	b, err := json.MarshalIndent(map[string]any{"events": events}, "", "  ")
 	if err != nil {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(s.auditFile), 0o755)
 	_ = os.WriteFile(s.auditFile, b, 0o644)
+}
+
+// Flush 把缓存中的审计事件落盘（供定时落盘与退出前调用）。
+func (s *Store) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.eventsDirty {
+		return
+	}
+	s.writeEvents(s.events)
+	s.eventsDirty = false
+}
+
+// StartAutoFlush 启动后台定期落盘器。
+//
+// 审计写入改为内存 O(1) 后，需要后台协程把变更落盘，
+// 兼顾写入性能与持久化及时性（默认 3 秒一次）。
+func (s *Store) StartAutoFlush(interval time.Duration, stop <-chan struct{}) {
+	if interval <= 0 {
+		interval = 3 * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				s.Flush()
+				return
+			case <-ticker.C:
+				s.Flush()
+			}
+		}
+	}()
 }
 
 func (s *Store) readPlans() []Plan {
@@ -169,8 +216,10 @@ func (s *Store) Record(e Event) Event {
 		e.Changes = []any{}
 	}
 	events := s.readEvents()
-	events = append([]Event{e}, events...)
-	s.writeEvents(events)
+	// 内存追加 + 标记待落盘，由后台落盘器批量写盘。
+	// 相比每次「读全文件 + 写全文件」，写入降为 O(1)。
+	s.events = append([]Event{e}, events...)
+	s.eventsDirty = true
 	return e
 }
 
