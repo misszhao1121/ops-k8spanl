@@ -100,7 +100,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		}
 		res, err := dbconn.Query(conn, sqlText)
 		if err != nil {
-			auditSQL(c.Request, conn.Name, sqlText, 0, true)
+			auditSQL(c.Request, conn.Name, sqlText, 0, dbconn.IsMutation(sqlText), true)
 			return map[string]any{"ok": false, "error": err.Error()}, nil
 		}
 		if res.IsMutation {
@@ -108,7 +108,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 				truncateForLog(sqlText, 120)))
 		}
 		// 审计：所有 SQL 执行都留痕（写操作影响数据面，读操作影响分析面）
-		auditSQL(c.Request, conn.Name, sqlText, res.RowCount, false)
+		auditSQL(c.Request, conn.Name, sqlText, res.RowCount, res.IsMutation, false)
 		return map[string]any{"ok": true, "result": res}, nil
 	})
 

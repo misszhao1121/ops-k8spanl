@@ -153,22 +153,80 @@ func isPrintable(s string) bool {
 	return true
 }
 
+// IsMutation 判断 SQL 是否包含写操作（导出供业务层使用）。
+//
+// 多语句中的写操作同样会被识别——
+// MySQL 开启 multiStatements 后，"SELECT 1; DROP TABLE t" 会被整体执行。
+func IsMutation(sqlText string) bool { return isMutation(sqlText) }
+
+// isMutation 判断 SQL 是否包含写操作。
+//
+// 不能只看首条语句：MySQL 开启了 multiStatements 后，
+// "SELECT 1; DROP TABLE users" 这类语句会被驱动整体执行，
+// 仅按前缀判断会漏判，导致写操作未打标记、审计记录不准确。
+//
+// 做法：按语句分隔符拆分后逐条判断前缀；
+// 另外 WITH ... INSERT/UPDATE/DELETE 也要识别。
 func isMutation(sqlText string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(sqlText))
-	for _, kw := range []string{"INSERT ", "UPDATE ", "DELETE ", "CREATE ", "ALTER ", "DROP ", "TRUNCATE ", "REPLACE ", "GRANT ", "REVOKE "} {
+	for _, stmt := range splitStatements(sqlText) {
+		if stmtIsMutation(stmt) {
+			return true
+		}
+	}
+	return false
+}
+
+// stmtIsMutation 判断单条语句是否为写操作。
+func stmtIsMutation(stmt string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(stmt))
+	if upper == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"INSERT ", "UPDATE ", "DELETE ", "CREATE ", "ALTER ", "DROP ",
+		"TRUNCATE ", "REPLACE ", "GRANT ", "REVOKE ", "MERGE ",
+	} {
 		if strings.HasPrefix(upper, kw) {
 			return true
 		}
 	}
-	// WITH ... INSERT/UPDATE/DELETE
+	// WITH ... INSERT/UPDATE/DELETE/MERGE
 	if strings.HasPrefix(upper, "WITH ") {
-		for _, kw := range []string{"INSERT ", "UPDATE ", "DELETE "} {
+		for _, kw := range []string{"INSERT ", "UPDATE ", "DELETE ", "MERGE "} {
 			if strings.Contains(upper, " "+kw) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// splitStatements 按分号拆分多条 SQL（忽略字符串字面量内的分号）。
+func splitStatements(sqlText string) []string {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble, inBacktick := false, false, false
+	for _, r := range sqlText {
+		switch {
+		case r == '\'' && !inDouble && !inBacktick:
+			inSingle = !inSingle
+		case r == '"' && !inSingle && !inBacktick:
+			inDouble = !inDouble
+		case r == '`' && !inSingle && !inDouble:
+			inBacktick = !inBacktick
+		case r == ';' && !inSingle && !inDouble && !inBacktick:
+			if s := strings.TrimSpace(cur.String()); s != "" {
+				out = append(out, s)
+			}
+			cur.Reset()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		out = append(out, s)
+	}
+	return out
 }
 
 // --- 元数据浏览 ---

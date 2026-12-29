@@ -114,19 +114,25 @@ func recordAuditSimple(req *http.Request, action, category, target, message stri
 //
 // SQL 正文可能包含敏感信息，只记录前 200 字符摘要，
 // 完整语句由日志（platform log）另行保留。
-func auditSQL(req *http.Request, connName, sql string, rowCount int, failed bool) {
+// isWrite 用于区分写操作（多语句中的写操作同样会被识别）。
+func auditSQL(req *http.Request, connName, sql string, rowCount int, isWrite, failed bool) {
 	summary := strings.TrimSpace(sql)
 	if len(summary) > 200 {
 		summary = summary[:200] + "…"
 	}
 	res := auditOK
 	msg := fmt.Sprintf("执行 SQL（%s）：%s", connName, summary)
+	kind := "查询"
+	if isWrite {
+		kind = "写操作"
+		msg = fmt.Sprintf("执行 %s SQL（%s）：%s", kind, connName, summary)
+	}
 	if failed {
 		res = auditFailed
 		msg = fmt.Sprintf("SQL 执行失败（%s）：%s", connName, summary)
 	}
 	recordAudit(req, auditEvent{
-		Action: "SQL 执行", Category: auditCatSQL,
+		Action: "SQL " + kind, Category: auditCatSQL,
 		Target: connName, TargetKind: "database",
 		Result: res, Message: msg,
 		Detail: fmt.Sprintf("影响行数 %d", rowCount),
