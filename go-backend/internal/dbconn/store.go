@@ -118,11 +118,17 @@ func (c Conn) dsn() (driver string, dsn string, err error) {
 		if port == 0 {
 			port = 5432
 		}
+		// 库名留空时 lib/pq 会把用户名当库名（常见报错 database "root" does not exist）。
+		// PostgreSQL 的默认库是 postgres，这里显式回落，避免连接失败。
+		dbName := c.Database
+		if strings.TrimSpace(dbName) == "" {
+			dbName = "postgres"
+		}
 		u := url.URL{
 			Scheme: "postgres",
 			User:   url.UserPassword(c.Username, c.Password),
 			Host:   fmt.Sprintf("%s:%d", c.Host, port),
-			Path:   c.Database,
+			Path:   dbName,
 		}
 		params := url.Values{}
 		params.Set("sslmode", "disable")

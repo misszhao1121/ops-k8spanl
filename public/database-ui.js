@@ -127,6 +127,16 @@ async function databaseWorkbenchPage() {
   const picker = `<select class="select small-select" id="db-pick">${DB.state.connections.map(c =>
     `<option value="${h(c.id)}" ${c.id === active.id ? 'selected' : ''}>${h(c.name)} · ${h(dbKindLabel(c.kind))}</option>`).join('')}</select>`;
 
+  // SQLite 固定只有 main 一个库：自动展开并加载表，
+  // 否则会进入 databases 分支把 main 显示为折叠节点，看不到表。
+  if (active.kind === 'sqlite' && DB.state.databases.length === 1 && DB.state.databases[0] === 'main' && !DB.state.schema) {
+    DB.state.schema = 'main';
+    try {
+      const tbl0 = await dapi(`/connections/${active.id}/meta?object=tables`);
+      DB.state.tables = tbl0.data.tables || [];
+    } catch (e) { DB.state.tables = []; }
+  }
+
   // 库/表/列树
   // PostgreSQL 的第一层是当前连接库内的 schema（namespace），不是其他 database；
   // 跨库浏览需要为另一个 database 单独建立连接。
@@ -211,7 +221,7 @@ async function databaseWorkbenchPage() {
 }
 
 function renderDbResult(res) {
-  if (!res) return '<div class="db-empty">执行 SQL 后，结果会显示在这里</div>';
+  if (!res) return '<div class="db-empty">执行 SQL 后，结果会以表格展示在这里（点击左侧表名也可直接查看表数据）</div>';
   if (!res.ok) return `<div class="ai-notice err">${h(res.error)}</div>`;
   const r = res.result;
   if (r.isMutation) {
@@ -306,12 +316,22 @@ const dbClicks = {
     } else { DB.state.tables = []; }
     refreshView();
   },
-  'db-select-table': (el) => {
+  'db-select-table': async (el) => {
     DB.state.table = el.dataset.table;
     DB.state.schema = el.dataset.schema || DB.state.schema;
-    // 快速生成 SELECT
+    // 生成 SELECT 并自动执行，直接以表格展示该表数据
     const q = `SELECT * FROM ${DB.state.schema ? DB.state.schema + '.' : ''}${DB.state.table} LIMIT 100`;
     DB.state.sql = q;
+    refreshView();
+    // 自动执行查询（等待视图刷新后调用，避免与渲染竞态）
+    try {
+      const r = await dapi(`/connections/${DB.state.activeId}/query`, 'POST', { sql: q });
+      DB.state.lastResult = r;
+      DB.state.history.unshift({ sql: q, at: Date.now(), ok: r.ok });
+      DB.state.history = DB.state.history.slice(0, 50);
+    } catch (e) {
+      DB.state.lastResult = { ok: false, error: e.message };
+    }
     refreshView();
   },
   'db-clear-sql': () => {
