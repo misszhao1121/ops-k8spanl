@@ -13,6 +13,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/guanxing/ops/internal/db"
 	"github.com/guanxing/ops/internal/store"
@@ -139,12 +140,21 @@ func evaluateMetrics(server store.Row) {
 	}
 }
 
+// 兜底评估执行计数（原子递增），供健康检查观测调度器是否在工作。
+var ruleEvalCount int64
+
 // evaluateAllMetrics 对所有主机执行规则评估（定时兜底，确保不遗漏）。
 func evaluateAllMetrics() {
+	atomic.AddInt64(&ruleEvalCount, 1)
 	d.Lock()
 	servers := toMaps(d.Servers)
 	d.Unlock()
 	for _, s := range servers {
 		evaluateMetrics(s)
 	}
+}
+
+// ruleEvalCountValue 返回兜底评估的执行次数。
+func ruleEvalCountValue() int64 {
+	return atomic.LoadInt64(&ruleEvalCount)
 }

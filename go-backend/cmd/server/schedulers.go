@@ -247,6 +247,14 @@ func healthDetail() map[string]any {
 	}
 	out["monitorEnabled"] = cfg.MonitorOn
 	out["k8sMutations"] = cfg.Get("K8S_ALLOW_MUTATIONS") != "0"
+	// 调度器运行状态：便于外部探针确认后台任务是否在正常工作
+	out["schedulers"] = map[string]any{
+		"monitorSweep":    cfg.MonitorOn,
+		"ruleEvaluations": ruleEvalCountValue(),
+		"backupInterval":  backupInterval().String(),
+		"backupKeep":      intOf(cfg.GetOr("BACKUP_KEEP", "7")),
+		"sessionJanitor":  true,
+	}
 	return out
 }
 
