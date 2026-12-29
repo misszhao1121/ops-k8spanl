@@ -150,12 +150,38 @@ func pruneOldBackups(keep int) {
 	if removed == 0 {
 		return
 	}
-	// 保留最近的 keep 条记录
-	d.Lock()
-	d.Backups = d.Backups[:keep]
-	d.Unlock()
+	// 保留最近的 keep 条记录。
+	//
+	// 注意：不能直接 d.Backups = d.Backups[:keep] —— 截断用的是旧长度，
+	// 而 createBackup 会向前插入新记录（append([]Row{...}, d.Backups...)），
+	// 并发时会造成新记录被误删或切片越界。这里按 ID 白名单过滤。
+	pruneBackupsByID(keep)
 	d.Persist()
 	logPlatform("backup", fmt.Sprintf("清理过期备份 %d 份", removed))
+}
+
+// pruneBackupsByID 只保留最近 keep 份备份记录（按 ID 白名单过滤，避免切片截断的并发问题）。
+func pruneBackupsByID(keep int) {
+	if keep <= 0 {
+		return
+	}
+	d.Lock()
+	defer d.Unlock()
+	keepIDs := map[string]bool{}
+	for i := 0; i < keep && i < len(d.Backups); i++ {
+		if id := trim(d.Backups[i]["id"], 80); id != "" {
+			keepIDs[id] = true
+		}
+	}
+	kept := make([]store.Row, 0, len(d.Backups))
+	for _, b := range d.Backups {
+		id := trim(b["id"], 80)
+		if id != "" && !keepIDs[id] {
+			continue
+		}
+		kept = append(kept, b)
+	}
+	d.Backups = kept
 }
 
 // healthDetail 汇总健康检查的附加信息。
