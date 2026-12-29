@@ -44,7 +44,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return map[string]any{"providers": out}, nil
 	})
 
-	r.POST("/api/llm/providers", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/llm/providers", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -87,7 +87,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return llm.Sanitize(llm.ProviderFromRow(rec)), nil
 	})
 
-	r.PATCH("/api/llm/providers/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").PATCH("/api/llm/providers/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -147,7 +147,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return llm.Sanitize(llm.ProviderFromRow(rec)), nil
 	})
 
-	r.DELETE("/api/llm/providers/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").DELETE("/api/llm/providers/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		out := d.LLMProviders[:0]
@@ -170,7 +170,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 连接测试 ----
-	r.POST("/api/llm/providers/:id/test", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/llm/providers/:id/test", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		var target store.Row
@@ -237,7 +237,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return map[string]any{"skills": out}, nil
 	})
 
-	r.POST("/api/llm/skills", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/llm/skills", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -257,7 +257,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.PATCH("/api/llm/skills/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").PATCH("/api/llm/skills/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -269,7 +269,7 @@ func registerLLMRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.DELETE("/api/llm/skills/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").DELETE("/api/llm/skills/:id", func(c *ctxT) (any, error) {
 		if !skillEng.Remove(c.Params["id"]) {
 			return nil, notFound("技能不存在")
 		}

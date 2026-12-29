@@ -72,7 +72,7 @@ func (t *sshDownloadTokens) get(id string) *sshDownload {
 // registerSSHRoutes 注册 SSH 相关路由。
 func registerSSHRoutes(r *httpapiRouter) {
 	// 一次性终端票据（与 Node 版 /api/ssh/ticket 一致）
-	r.POST("/api/ssh/ticket", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-read").POST("/api/ssh/ticket", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")

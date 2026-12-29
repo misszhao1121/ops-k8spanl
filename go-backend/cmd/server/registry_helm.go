@@ -29,7 +29,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 		return map[string]any{"registries": registryStore.ListPublic()}, nil
 	})
 
-	r.POST("/api/registry/registries", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/registry/registries", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -55,7 +55,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "registry": rec.Public()}, nil
 	})
 
-	r.PUT("/api/registry/registries/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").PUT("/api/registry/registries/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -68,7 +68,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "registry": rec.Public()}, nil
 	})
 
-	r.DELETE("/api/registry/registries/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").DELETE("/api/registry/registries/:id", func(c *ctxT) (any, error) {
 		if !registryStore.Remove(c.Params["id"]) {
 			return nil, notFound("仓库连接不存在")
 		}
@@ -76,7 +76,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	r.POST("/api/registry/registries/:id/test", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/registry/registries/:id/test", func(c *ctxT) (any, error) {
 		conn := registryStore.Find(c.Params["id"])
 		if conn == nil {
 			return nil, notFound("仓库连接不存在")
@@ -445,7 +445,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 上传镜像（push：解析 docker-archive，逐层推 blob + config + manifest）----
-	r.POST("/api/registry/registries/:id/push", func(c *ctxT) (any, error) {
+	r.Perm("platform:backup-write").POST("/api/registry/registries/:id/push", func(c *ctxT) (any, error) {
 		conn := registryStore.Find(c.Params["id"])
 		if conn == nil {
 			return nil, notFound("仓库连接不存在")
@@ -557,7 +557,7 @@ func registerHelmRoutes(r *httpapiRouter) {
 		return map[string]any{"repos": helmStore.ListRepos()}, nil
 	})
 
-	r.POST("/api/helm/repos", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/helm/repos", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -578,7 +578,7 @@ func registerHelmRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "repo": map[string]any{"id": rec.ID, "name": rec.Name, "url": rec.URL}}, nil
 	})
 
-	r.DELETE("/api/helm/repos/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").DELETE("/api/helm/repos/:id", func(c *ctxT) (any, error) {
 		repo := helmStore.FindRepo(c.Params["id"])
 		if repo == nil {
 			return nil, notFound("仓库不存在")
@@ -588,7 +588,7 @@ func registerHelmRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	r.POST("/api/helm/repos/:id/sync", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").POST("/api/helm/repos/:id/sync", func(c *ctxT) (any, error) {
 		repo := helmStore.FindRepo(c.Params["id"])
 		if repo == nil {
 			return nil, notFound("仓库不存在")
@@ -668,7 +668,7 @@ func registerHelmRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 安装 / 升级 Helm 应用（渲染模板 → apply 到集群）----
-	r.POST("/api/helm/install", func(c *ctxT) (any, error) {
+	r.Perm("k8s:apps:deployments:*").POST("/api/helm/install", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -780,7 +780,7 @@ func registerHelmRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "app": app, "manifests": manifestList}, nil
 	})
 
-	r.DELETE("/api/helm/apps/:id", func(c *ctxT) (any, error) {
+	r.Perm("k8s:apps:deployments:*").DELETE("/api/helm/apps/:id", func(c *ctxT) (any, error) {
 		app := helmStore.ListApps()
 		var target *helm.App
 		for i := range app {

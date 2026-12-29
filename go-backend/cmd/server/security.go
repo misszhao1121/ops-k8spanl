@@ -38,6 +38,7 @@ const (
 	permBackupWrite    = "platform:backup-write"
 	permCollectWrite   = "platform:collect-write"
 	permSettings       = "platform:settings"
+	permClusterRead    = "cluster:read"
 	permAuditRead      = "platform:audit-read"
 	permChangeApprove  = "platform:change-approve"
 )

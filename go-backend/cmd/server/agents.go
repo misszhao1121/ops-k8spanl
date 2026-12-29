@@ -24,7 +24,7 @@ func agentStoreFile() string { return filepath.Join(cfg.DataDir, "agents.json") 
 
 // registerAgentRoutes 注册 Agent 节点管理路由。
 func registerAgentRoutes(r *httpapiRouter) {
-	r.GET("/api/agents", func(c *ctxT) (any, error) {
+	r.Perm(permClusterRead).GET("/api/agents", func(c *ctxT) (any, error) {
 		agents, pending := readAgentStore()
 		online := map[string]bool{}
 		for _, a := range agentHub.List() {
@@ -59,7 +59,7 @@ func registerAgentRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.GET("/api/agents/pending", func(c *ctxT) (any, error) {
+	r.Perm(permClusterRead).GET("/api/agents/pending", func(c *ctxT) (any, error) {
 		_, pending := readAgentStore()
 		out := []map[string]any{}
 		for _, p := range pending {
@@ -72,7 +72,7 @@ func registerAgentRoutes(r *httpapiRouter) {
 		return map[string]any{"pending": out}, nil
 	})
 
-	r.POST("/api/agents/accept", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).POST("/api/agents/accept", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -117,7 +117,7 @@ func registerAgentRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "agent": found}, nil
 	})
 
-	r.DELETE("/api/agents", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).DELETE("/api/agents", func(c *ctxT) (any, error) {
 		agentID := trim(c.Request.URL.Query().Get("agentId"), 64)
 		if agentID == "" {
 			return nil, badRequest("缺少 agentId")
@@ -150,7 +150,7 @@ func registerAgentRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "removed": removed}, nil
 	})
 
-	r.POST("/api/agents/task", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).POST("/api/agents/task", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")

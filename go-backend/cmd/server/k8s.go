@@ -75,7 +75,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.POST("/api/k8s/clusters", func(c *ctxT) (any, error) {
+	r.Perm("cluster:write").POST("/api/k8s/clusters", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -116,7 +116,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "cluster": latest.View()}, nil
 	})
 
-	r.PATCH("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
+	r.Perm("cluster:write").PATCH("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -150,7 +150,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "cluster": saved.View()}, nil
 	})
 
-	r.DELETE("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
+	r.Perm("cluster:write").DELETE("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
 		if !k8sStore.Remove(c.Params["id"]) {
 			return nil, notFound("集群不存在")
 		}
@@ -159,7 +159,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	r.POST("/api/k8s/clusters/:id/test", func(c *ctxT) (any, error) {
+	r.Perm("cluster:read").POST("/api/k8s/clusters/:id/test", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -273,7 +273,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		out["ttl"] = ttl
 		return out, nil
 	})
-	r.POST("/api/k8s/cache/refresh", func(c *ctxT) (any, error) {
+	r.Perm("cluster:read").POST("/api/k8s/cache/refresh", func(c *ctxT) (any, error) {
 		clusterID := trim(c.Request.URL.Query().Get("cluster"), 60)
 		if clusterID != "" && k8sStore.Find(clusterID) == nil {
 			return nil, notFound("集群不存在")
@@ -287,7 +287,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 调试容器（ephemeral containers）----
-	r.POST("/api/k8s/clusters/:id/pods/ephemeral", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:pods:*").POST("/api/k8s/clusters/:id/pods/ephemeral", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -337,7 +337,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 批量标签/注解编辑 ----
-	r.POST("/api/k8s/clusters/:id/batch-meta", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:pods:*").POST("/api/k8s/clusters/:id/batch-meta", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -368,7 +368,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 克隆工作负载 ----
-	r.POST("/api/k8s/clusters/:id/clone", func(c *ctxT) (any, error) {
+	r.Perm("cluster:write").POST("/api/k8s/clusters/:id/clone", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -402,7 +402,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 关联资源批量保存 ----
-	r.POST("/api/k8s/clusters/:id/related-save", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").POST("/api/k8s/clusters/:id/related-save", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -573,7 +573,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 工作负载操作（scale/restart/delete/…）----
-	r.POST("/api/k8s/clusters/:id/action", func(c *ctxT) (any, error) {
+	r.Perm("k8s:apps:deployments:*").POST("/api/k8s/clusters/:id/action", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -640,7 +640,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return res, nil
 	})
 
-	r.PUT("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").PUT("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -667,7 +667,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 局部修改对象（PATCH，支持 merge / strategic-merge / json-patch）----
-	r.PATCH("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").PATCH("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -710,7 +710,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 同步 Service（创建或更新，供工作负载编辑器「暴露方式」使用）----
-	r.POST("/api/k8s/clusters/:id/service-sync", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:services:*").POST("/api/k8s/clusters/:id/service-sync", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -730,7 +730,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return out, nil
 	})
 
-	r.DELETE("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").DELETE("/api/k8s/clusters/:id/object", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -789,7 +789,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- YAML 应用 ----
-	r.POST("/api/k8s/clusters/:id/apply", func(c *ctxT) (any, error) {
+	r.Perm("k8s:apps:deployments:*").POST("/api/k8s/clusters/:id/apply", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -817,7 +817,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 原始请求（apiserver 直连）----
-	r.POST("/api/k8s/clusters/:id/raw", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:pods:*").POST("/api/k8s/clusters/:id/raw", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -858,7 +858,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 终端 exec（票据 + WebSocket）----
-	r.POST("/api/k8s/clusters/:id/exec-ticket", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:pods/exec:create").POST("/api/k8s/clusters/:id/exec-ticket", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -991,7 +991,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.PUT("/api/k8s/clusters/:id/files/content", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").PUT("/api/k8s/clusters/:id/files/content", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")
@@ -1023,7 +1023,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "path": path}, nil
 	})
 
-	r.POST("/api/k8s/clusters/:id/files/op", func(c *ctxT) (any, error) {
+	r.Perm("k8s:core:configmaps:*").POST("/api/k8s/clusters/:id/files/op", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])
 		if rec == nil {
 			return nil, notFound("集群不存在")

@@ -307,7 +307,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"plans": plans}, nil
 	})
 
-	r.POST("/api/change-plans", func(c *ctxT) (any, error) {
+	r.Perm("platform:change-approve").POST("/api/change-plans", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -344,7 +344,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "plan": saved}, nil
 	})
 
-	r.POST("/api/change-plans/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:change-approve").POST("/api/change-plans/:id", func(c *ctxT) (any, error) {
 		body, _ := readJSON(c.Request)
 		op := trim(body["op"], 30)
 		plan := auditStore.FindPlan(c.Params["id"])
@@ -381,7 +381,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "plan": updated}, nil
 	})
 
-	r.DELETE("/api/change-plans/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:change-approve").DELETE("/api/change-plans/:id", func(c *ctxT) (any, error) {
 		if !auditStore.RemovePlan(c.Params["id"]) {
 			return nil, notFound("变更计划不存在")
 		}

@@ -522,7 +522,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 巡检 ----
-	r.POST("/api/inspections/run", func(c *ctxT) (any, error) {
+	r.Perm("platform:monitors-write").POST("/api/inspections/run", func(c *ctxT) (any, error) {
 		findings := runInspection()
 		logPlatform("inspection", fmt.Sprintf("触发巡检，发现 %d 个风险项", len(findings)))
 		d.Persist()

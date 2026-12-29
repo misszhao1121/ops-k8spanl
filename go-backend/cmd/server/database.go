@@ -71,7 +71,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 测试连接
-	r.POST("/api/database/connections/:id/test", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/test", func(c *ctxT) (any, error) {
 		conn := dbConnStore.Find(c.Params["id"])
 		if conn == nil {
 			return nil, notFound("数据库连接不存在")
