@@ -43,6 +43,7 @@ async function helmMarketPage() {
       <button class="button small primary" data-action="helm-search">搜索</button>
     </div>
     <div class="toolbar-right"><button class="button" data-action="helm-repo-add">${I('plus')} 添加仓库</button>
+      <button class="button" data-action="helm-repo-manage">${I('settings')} 管理仓库</button>
       <button class="button" data-action="helm-repo-sync">${I('refresh')} 同步全部</button></div></div>
     ${error ? `<div class="mode-bar">${I('alert')} ${h(error)}</div>` : ''}
     ${chartErrors && chartErrors.length ? `<div class="mode-bar">${I('alert')} 部分仓库同步失败：${h(chartErrors.join('；'))}</div>` : ''}
@@ -96,6 +97,44 @@ const helmClicks = {
       toast('仓库已添加');
       refreshView();
     }, 560);
+  },
+  'helm-repo-manage': () => {
+    const repos = HELM.state.repos || [];
+    const rows = repos.map((r) => `<tr>
+      <td class="name-col"><b>${h(r.name)}</b><div class="k8s-sub">${h(r.url)}</div></td>
+      <td>${r.username ? h(r.username) : '—'}</td>
+      <td><div class="inline-actions">
+        <button class="button small" data-action="helm-repo-sync-one" data-id="${h(r.id)}">${I('refresh')} 同步</button>
+        <button class="button small danger" data-action="helm-repo-del" data-id="${h(r.id)}">${I('trash')} 删除</button>
+      </div></td>
+    </tr>`).join('') || '<tr><td colspan="3"><div class="empty">暂无仓库</div></td></tr>';
+    modal('管理 Chart 仓库', `
+      <div class="panel table-shell" style="padding:0"><table class="data-table"><thead><tr><th>仓库</th><th>用户名</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <div class="modal-footer"><button class="button" type="button" data-action="close-modal">关闭</button></div>`, null, 720);
+  },
+  'helm-repo-del': async (el) => {
+    const id = el.dataset.id;
+    const r = (HELM.state.repos || []).find((x) => x.id === id);
+    if (!r) return;
+    if (!confirm(`确认删除 Chart 仓库「${h(r.name)}」？
+仅删除平台保存的仓库配置，已缓存的 Chart 列表会一并移除。`)) return;
+    try {
+      await helmApi(`/repos/${encodeURIComponent(id)}`, 'DELETE');
+      toast('仓库已删除');
+      closeModal();
+      refreshView();
+    } catch (e) { toast(e.message, true); }
+  },
+  'helm-repo-sync-one': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    try {
+      await helmApi(`/repos/${encodeURIComponent(id)}/sync`, 'POST', {});
+      toast('仓库同步完成');
+      closeModal();
+      refreshView();
+    } catch (e) { toast(e.message, true); el.disabled = false; }
   },
   'helm-repo-sync': async () => {
     const repos = HELM.state.repos;
@@ -188,4 +227,15 @@ Object.assign(pages, { 'helm-market': helmMarketPage, 'helm-apps': helmAppsPage 
 Object.assign(SUBTITLES, {
   'helm-market': '浏览 Helm Chart 仓库，一键渲染并安装应用',
   'helm-apps': '通过应用市场安装的 Helm Release'
+});
+
+
+/* 模态框内的仓库管理按钮：模态框渲染在 #modal-root，
+   不在 app.js 的 #root 点击委托范围内，单独绑定 document 级监听。 */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action === 'helm-repo-del') { e.preventDefault(); helmClicks['helm-repo-del'](el); }
+  else if (action === 'helm-repo-sync-one') { e.preventDefault(); helmClicks['helm-repo-sync-one'](el); }
 });
