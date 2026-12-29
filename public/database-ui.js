@@ -128,9 +128,14 @@ async function databaseWorkbenchPage() {
     `<option value="${h(c.id)}" ${c.id === active.id ? 'selected' : ''}>${h(c.name)} · ${h(dbKindLabel(c.kind))}</option>`).join('')}</select>`;
 
   // 库/表/列树
+  // PostgreSQL 的第一层是当前连接库内的 schema（namespace），不是其他 database；
+  // 跨库浏览需要为另一个 database 单独建立连接。
+  const treeHint = active.kind === 'postgres'
+    ? '<div class="db-empty" style="padding:8px 10px">以下为当前库内的 Schema（模式）。如需浏览其他数据库，请另建连接。</div>'
+    : '';
   let tree = '<div class="db-empty">点击库或表浏览结构</div>';
   if (DB.state.databases.length) {
-    tree = DB.state.databases.map(db => {
+    tree = treeHint + DB.state.databases.map(db => {
       const isActive = DB.state.schema === db;
       return `<div class="db-node">
         <div class="db-node-head" data-action="db-select-db" data-db="${h(db)}">

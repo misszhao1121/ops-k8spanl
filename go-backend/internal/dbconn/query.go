@@ -294,7 +294,14 @@ func listDatabases(ctx context.Context, db *sql.DB, kind Kind) (any, error) {
 	case KindMySQL:
 		q = "SHOW DATABASES"
 	case KindPostgres:
-		q = "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname"
+		// 返回当前连接库内的 schema（namespace），而非 pg_database 的库列表。
+		//
+		// 前端把这一列当作「库/表树」的第一层，点击后以 schema 参数调用
+		// listTables（查 pg_tables 的 schemaname）。若返回 pg_database，
+		// 点击其他 database 名会在当前库里找同名 schema，结果必然「无表」。
+		q = `SELECT nspname FROM pg_namespace
+			WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'
+			ORDER BY nspname`
 	case KindSQLServer:
 		q = "SELECT name FROM sys.databases ORDER BY name"
 	case KindOracle:
