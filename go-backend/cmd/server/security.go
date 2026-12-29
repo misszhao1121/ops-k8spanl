@@ -9,6 +9,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -272,7 +273,28 @@ func userHasPermission(u *httpapi.User, permission string) bool {
 		return false
 	}
 	roles := rbacStore.ListRoles()
-	return rbac.Can(ru, roles, permission, "")
+	// 先按角色权限判断
+	if rbac.Can(ru, roles, permission, "") {
+		return true
+	}
+	// 再看项目级授权：用户在某个项目上被单独授予的权限，
+	// 在平台级路由上也应生效（否则项目级授权形同虚设）。
+	//
+	// 逐个授权项目传入，命中任一即放行。
+	for _, g := range ru.ProjectGrants {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		project := fmt.Sprint(gm["project"])
+		if project == "" {
+			continue
+		}
+		if rbac.Can(ru, roles, permission, project) {
+			return true
+		}
+	}
+	return false
 }
 
 // requirePermission 是权限校验中间件：用户缺少路由要求的权限点时返回 403。

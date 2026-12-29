@@ -40,7 +40,7 @@ func registerMissingRoutes(r *httpapiRouter) {
 		}
 		if v, ok := body["projectGrants"]; ok {
 			if arr, ok := v.([]any); ok {
-				u.ProjectGrants = arr
+				u.ProjectGrants = normalizeProjectGrants(arr)
 			}
 		}
 		if v, ok := body["password"]; ok {

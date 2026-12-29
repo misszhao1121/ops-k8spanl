@@ -21,6 +21,39 @@ func initStores(dataDir string) {
 	auditStore = audit.NewStore(dataDir)
 }
 
+// normalizeProjectGrants 规范化项目级授权列表。
+//
+// 格式：[{"project": "proj_x", "permissions": ["platform:servers-write"]}]
+// 逐项校验项目 ID 与权限点名称，丢弃非法项，避免脏数据进入 RBAC 存储。
+func normalizeProjectGrants(raw []any) []any {
+	out := []any{}
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		project := trim(m["project"], 60)
+		if project == "" {
+			continue
+		}
+		perms := []any{}
+		if list, ok := m["permissions"].([]any); ok {
+			for _, p := range list {
+				if s := trim(p, 80); s != "" {
+					perms = append(perms, s)
+				}
+			}
+		}
+		if len(perms) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"project": project, "permissions": perms,
+		})
+	}
+	return out
+}
+
 // registerPlatformRoutes 注册 RBAC / 审计 / 变更审批 / 诊断 / 采集 / SSH 状态路由。
 func registerPlatformRoutes(r *httpapiRouter) {
 	// ---- 平台诊断 ----
@@ -72,6 +105,14 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		if existing != nil {
 			u.ID = existing.ID
 			u.CreatedAt = existing.CreatedAt
+			u.Email = existing.Email
+			u.ProjectGrants = existing.ProjectGrants
+			u.Builtin = existing.Builtin
+		}
+		// 项目级授权：用户可在指定项目上获得额外权限点
+		// （格式 [{project: "proj_x", permissions: ["platform:servers-write"]}]）
+		if raw, ok := body["projectGrants"].([]any); ok {
+			u.ProjectGrants = normalizeProjectGrants(raw)
 		}
 		u.PasswordSalt, u.PasswordHash = rbac.HashPassword(password, "")
 		saved := rbacStore.SaveUser(u)
@@ -79,7 +120,8 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		recordAuditSimple(c.Request, "新增用户", auditCatRBAC, username, "新增用户 "+username)
 		return map[string]any{
 			"id": saved.ID, "username": saved.Username, "displayName": saved.DisplayName,
-			"enabled": saved.Enabled, "roles": saved.Roles, "createdAt": saved.CreatedAt,
+			"email": saved.Email, "enabled": saved.Enabled, "roles": saved.Roles,
+			"projectGrants": saved.ProjectGrants, "createdAt": saved.CreatedAt,
 		}, nil
 	})
 
@@ -147,8 +189,14 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- RBAC 项目 ----
-	r.Perm("platform:projects").GET("/api/rbac/projects", func(c *ctxT) (any, error) {
-		projects := rbacStore.ListProjects()
+	r.GET("/api/rbac/projects", func(c *ctxT) (any, error) {
+		// 按当前用户可见范围过滤：只有被授权项目的用户才看得到对应项目，
+		// 避免把无权访问的项目清单暴露出去。
+		all := rbacStore.ListProjects()
+		projects := all
+		if u, ru := currentUser(c.Request); u != nil && ru != nil {
+			projects = rbac.AllowedProjects(ru, rbacStore.ListRoles(), all)
+		}
 		out := []map[string]any{}
 		for _, p := range projects {
 			out = append(out, map[string]any{

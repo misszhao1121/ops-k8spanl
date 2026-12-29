@@ -21,12 +21,14 @@ const PERM_GROUPS = [
 
 /* ============================ 用户管理 ============================ */
 async function rbacUsersPage() {
-  const [data, me] = await Promise.all([
+  const [data, me, projData] = await Promise.all([
     rbApi('/users'),
-    rbApi('/me').catch(() => ({ user: null, permissions: [] }))
+    rbApi('/me').catch(() => ({ user: null, permissions: [] })),
+    rbApi('/projects').catch(() => ({ projects: [] }))
   ]);
   RBAC.state.users = data.users || [];
   RBAC.state.roles = data.roles || [];
+  RBAC.state.projects = projData.projects || [];
   RBAC.state.me = me.user || null;
   const roleName = (id) => { const r = RBAC.state.roles.find((x) => x.id === id); return r ? r.name : id; };
   const rows = RBAC.state.users.map((u) => `<tr>
@@ -75,6 +77,19 @@ async function rbacRolesPage() {
 function rbacUserForm(existing) {
   const u = existing || { username: '', displayName: '', email: '', roles: ['role-viewer'], enabled: true };
   const roles = RBAC.state.roles || [];
+  const projects = RBAC.state.projects || [];
+  // 项目级授权行：每行一个项目 + 多个权限点
+  const grantRows = ((u.projectGrants || []).map((g, gi) => {
+    const perms = (g.permissions || []).join(',');
+    const opts = projects.map((p) => `<option value="${h(p.id)}" ${g.project === p.id ? 'selected' : ''}>${h(p.name || p.id)}</option>`).join('');
+    return `<div class="k8s-check" style="display:flex;gap:6px;align-items:center;margin-bottom:6px" data-grant-row>
+      <select class="select" name="grant_project_${gi}">${opts}</select>
+      <input class="input" name="grant_perms_${gi}" value="${h(perms)}" placeholder="权限点，逗号分隔"/>
+      <button type="button" class="button danger ghost" data-action="rbac-grant-del">${I('trash')}</button>
+    </div>`;
+  }).join('') || '<div class="k8s-sub">未配置项目级授权</div>');
+  // 追加空白行供新增
+  const blankIdx = (u.projectGrants || []).length;
   const roleBoxes = roles.map((r) => `<label class="k8s-check" style="display:flex;align-items:center;gap:8px;padding:4px 0">
     <input type="checkbox" name="role_${h(r.id)}" ${(u.roles || []).includes(r.id) ? 'checked' : ''}/> ${h(r.name)}<span class="muted" style="font-size:11px">${h(r.description || '')}</span></label>`).join('');
   modal(existing ? `编辑用户 · ${u.username}` : '新增用户', `
@@ -84,13 +99,26 @@ function rbacUserForm(existing) {
       <div class="field"><label>邮箱</label><input class="input" name="email" value="${h(u.email || '')}"/></div>
       <div class="field"><label>${existing ? '新密码（留空不修改）' : '密码'}</label><input class="input" type="password" name="password" ${existing ? '' : 'required'} placeholder="至少 8 位"/></div>
       <div class="field"><label>角色</label>${roleBoxes}</div>
+      <div class="field"><label>项目级授权</label>
+        <div class="field-help">在指定项目上额外授予权限点，与角色权限叠加生效。</div>
+        <div id="grant-rows">${grantRows}</div>
+        <button type="button" class="button small" data-action="rbac-grant-add">${I('plus')} 添加项目授权</button>
+      </div>
       <div class="field"><label>状态</label><label class="k8s-check" style="display:flex;align-items:center;gap:8px">
         <input type="checkbox" name="enabled" ${u.enabled !== false ? 'checked' : ''}/> 启用该账号</label></div>
       <div class="modal-footer"><button class="button" type="button" data-action="close-modal">取消</button>
         <button class="button primary" type="submit">${I('check')} 保存</button></div>
     </form>`, async (data) => {
     const roles2 = Object.keys(data).filter((k) => k.startsWith('role_')).map((k) => k.slice(5));
-    const payload = { displayName: data.displayName, email: data.email, roles: roles2, enabled: !!data.enabled };
+    // 组装项目级授权
+    const grants = [];
+    document.querySelectorAll('[data-grant-row]').forEach((row) => {
+      const proj = (row.querySelector('select[name^="grant_project_"]') || {}).value || '';
+      const permText = (row.querySelector('input[name^="grant_perms_"]') || {}).value || '';
+      const perms = String(permText).split(',').map((x) => x.trim()).filter(Boolean);
+      if (proj && perms.length) grants.push({ project: proj, permissions: perms });
+    });
+    const payload = { displayName: data.displayName, email: data.email, roles: roles2, enabled: !!data.enabled, projectGrants: grants };
     if (data.password) payload.password = data.password;
     if (!existing) payload.username = data.username;
     if (existing) await rbApi(`/users/${existing.id}`, 'PATCH', payload);
@@ -160,7 +188,28 @@ const rbacClicks = {
     if (!r) return;
     if (!confirm(`确认删除角色「${r.name}」？`)) return;
     rbApi(`/roles/${r.id}`, 'DELETE').then(() => { toast('角色已删除'); refreshView(); }).catch((e) => toast(e.message, true));
-  }
+  },
+  'rbac-grant-add': () => {
+    // 追加一行空白项目授权
+    const box = document.getElementById('grant-rows');
+    if (!box) return;
+    const projects = RBAC.state.projects || [];
+    const opts = projects.map((p) => `<option value="${h(p.id)}">${h(p.name || p.id)}</option>`).join('');
+    const idx = box.querySelectorAll('[data-grant-row]').length;
+    const row = document.createElement('div');
+    row.className = 'k8s-check';
+    row.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:6px';
+    row.setAttribute('data-grant-row', '');
+    row.innerHTML = `<select class="select" name="grant_project_${idx}">${opts}</select>
+      <input class="input" name="grant_perms_${idx}" placeholder="权限点，逗号分隔"/>
+      <button type="button" class="button danger ghost" data-action="rbac-grant-del">${I('trash')}</button>`;
+    box.appendChild(row);
+  },
+  'rbac-grant-del': (el) => {
+    const row = el.closest('[data-grant-row]');
+    if (row) row.remove();
+  },
+
 };
 
 RBAC.clicks = rbacClicks;
@@ -168,4 +217,35 @@ Object.assign(pages, { 'rbac-users': rbacUsersPage, 'rbac-roles': rbacRolesPage 
 Object.assign(SUBTITLES, {
   'rbac-users': '平台用户、角色分配与账号状态',
   'rbac-roles': '角色权限点与项目（命名空间）范围'
+});
+
+
+/* 模态框内的项目授权行交互。
+   注意：模态框渲染在 #modal-root，不在 app.js 的 #root 点击委托范围内，
+   因此这里单独绑定 document 级监听。 */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action !== 'rbac-grant-add' && action !== 'rbac-grant-del') return;
+  e.preventDefault();
+  if (action === 'rbac-grant-add') {
+    const box = document.getElementById('grant-rows');
+    if (!box) return;
+    const projects = RBAC.state.projects || [];
+    const opts = projects.map((p) => `<option value="${h(p.id)}">${h(p.name || p.id)}</option>`).join('');
+    const idx = box.querySelectorAll('[data-grant-row]').length;
+    const row = document.createElement('div');
+    row.className = 'k8s-check';
+    row.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:6px';
+    row.setAttribute('data-grant-row', '');
+    row.innerHTML = `<select class="select" name="grant_project_${idx}">${opts}</select>
+      <input class="input" name="grant_perms_${idx}" placeholder="权限点，逗号分隔"/>
+      <button type="button" class="button danger ghost" data-action="rbac-grant-del">${I('trash')}</button>`;
+    box.appendChild(row);
+    return;
+  }
+  // 删除行
+  const row = el.closest('[data-grant-row]');
+  if (row) row.remove();
 });
