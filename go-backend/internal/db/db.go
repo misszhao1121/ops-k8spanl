@@ -13,6 +13,51 @@ import (
 	"github.com/guanxing/ops/internal/store"
 )
 
+// maxMetricPoints 每个采集 scope 保留的采样点上限。
+//
+// 288 点按 30 秒一采样约对应 2.4 小时，足够前端绘制趋势曲线；
+// 同时防止 metrics 表随主机数与运行时长无限增长。
+const maxMetricPoints = 288
+
+// maxAlerts 保留的告警记录上限。
+//
+// 告警在服务监控失败、规则触发时持续产生，若不设上限，
+// 长时间运行（或告警风暴）会让内存与数据库无限增长。
+// 超出上限时优先丢弃已关闭的历史告警，仍未关闭的告警全部保留。
+const maxAlerts = 2000
+
+// TrimAlerts 按上限裁剪告警列表（调用方必须持有锁）。
+//
+// 策略：
+//  1. 已关闭（resolved）的告警优先淘汰
+//  2. 若仍超限，按时间从旧到新淘汰，直到不超过上限
+//  3. 未关闭（open / acknowledged）的告警不会被自动丢弃
+func (d *DB) TrimAlerts() {
+	if len(d.Alerts) <= maxAlerts {
+		return
+	}
+	// 第一轮：淘汰已关闭的告警（d.Alerts 最新的在前）
+	kept := make([]store.Row, 0, len(d.Alerts))
+	removed := 0
+	for _, a := range d.Alerts {
+		if removed < len(d.Alerts)-maxAlerts && trimAlertStatus(a) != "" && trimAlertStatus(a) != "open" && trimAlertStatus(a) != "acknowledged" {
+			removed++
+			continue
+		}
+		kept = append(kept, a)
+	}
+	d.Alerts = kept
+	// 第二轮：仍超限时淘汰最旧的（末尾是最旧）
+	if len(d.Alerts) > maxAlerts {
+		d.Alerts = d.Alerts[:maxAlerts]
+	}
+}
+
+// trimAlertStatus 取告警状态字符串。
+func trimAlertStatus(a store.Row) string {
+	return fmt.Sprint(a["status"])
+}
+
 // DB 持有全部业务集合。
 type DB struct {
 	mu    sync.RWMutex
@@ -125,6 +170,11 @@ func (d *DB) load() error {
 	}
 	for scope := range d.Metrics {
 		pts := d.Metrics[scope]
+		// 加载时裁剪：历史遗留的超量采样点不必进内存
+		if len(pts) > maxMetricPoints {
+			pts = pts[len(pts)-maxMetricPoints:]
+			d.Metrics[scope] = pts
+		}
 		for i := 0; i < len(pts); i++ {
 			for j := i + 1; j < len(pts); j++ {
 				if pts[j].Time < pts[i].Time {
@@ -189,6 +239,10 @@ func (d *DB) saveAll() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	// 告警保留策略：内存与数据库同时收敛，避免告警风暴撑爆存储。
+	// 已关闭的历史告警优先淘汰，未关闭的告警全部保留。
+	d.TrimAlerts()
+
 	tables := map[string][]store.Row{
 		"servers": d.Servers, "alerts": d.Alerts, "monitors": d.Monitors,
 		"templates": d.Templates, "rules": d.Rules, "inspections": d.Inspections,
@@ -212,8 +266,15 @@ func (d *DB) saveAll() error {
 	}
 
 	// metrics：整体替换
+	//
+	// 保留策略：内存侧每个 scope 只保留最近 maxMetricPoints 个点，
+	// 但数据库侧必须独立裁剪——否则历史采样点会无限累积
+	// （scope 数量随接入主机数增长，每台主机每周期新增一行）。
 	metricRows := []store.Row{}
 	for scope, pts := range d.Metrics {
+		if len(pts) > maxMetricPoints {
+			pts = pts[len(pts)-maxMetricPoints:]
+		}
 		for _, p := range pts {
 			metricRows = append(metricRows, store.Row{
 				"scope": scope, "time": p.Time,
