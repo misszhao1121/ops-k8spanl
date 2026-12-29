@@ -151,6 +151,12 @@ func registerK8SRoutes(r *httpapiRouter) {
 	})
 
 	r.Perm("cluster:write").DELETE("/api/k8s/clusters/:id", func(c *ctxT) (any, error) {
+		// 移除集群接入会删除平台内保存的 kubeconfig 凭据，
+		// 属于不可逆操作，需显式确认（对齐 Node 基线 k8s-api.js:522）
+		body, _ := readJSON(c.Request)
+		if body == nil || body["confirm"] != true {
+			return nil, httpapiErr(409, "请确认移除该集群接入（仅删除平台内保存的凭据，不会影响集群本身）")
+		}
 		if !k8sStore.Remove(c.Params["id"]) {
 			return nil, notFound("集群不存在")
 		}
