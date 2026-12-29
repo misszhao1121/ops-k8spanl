@@ -30,7 +30,6 @@ const (
 	permUsers          = "platform:users"
 	permRoles          = "platform:roles"
 	permProjects       = "platform:projects"
-	permServersRead    = "platform:servers-read"
 	permServersWrite   = "platform:servers-write"
 	permMonitorsWrite  = "platform:monitors-write"
 	permAlertsWrite    = "platform:alerts-write"
