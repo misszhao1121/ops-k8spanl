@@ -70,7 +70,10 @@ func parseAnyTime(s string) (time.Time, bool) {
 // registerExportRoutes 注册 CSV 导出路由。
 func registerExportRoutes(r *httpapiRouter) {
 	// ---- 日志导出 ----
-	r.GET("/api/logs/export", func(c *ctxT) (any, error) {
+	//
+	// 平台日志含操作记录与操作者信息，属敏感运维数据，
+	// 导出需要 audit-read 权限（与审计日志同级别）。
+	r.Perm(permAuditRead).GET("/api/logs/export", func(c *ctxT) (any, error) {
 		q := c.Request.URL.Query()
 		from, hasFrom := parseExportTime(q.Get("from"), false)
 		to, hasTo := parseExportTime(q.Get("to"), true)
@@ -112,7 +115,9 @@ func registerExportRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 资产报表导出 ----
-	r.GET("/api/reports/export", func(c *ctxT) (any, error) {
+	// 报告导出是服务器清单（只读数据），用 cluster:read 权限——
+	// 与「Agent 节点列表」「K8S 集群列表」等只读视图保持同一级别。
+	r.Perm(permClusterRead).GET("/api/reports/export", func(c *ctxT) (any, error) {
 		d.Lock()
 		servers := make([]map[string]any, 0, len(d.Servers))
 		for _, s := range d.Servers {

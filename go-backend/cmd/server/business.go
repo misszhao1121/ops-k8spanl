@@ -535,7 +535,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return createBackup(""), nil
 	})
 
-	r.GET("/api/backups/:id/download", func(c *ctxT) (any, error) {
+	r.Perm(permBackupWrite).GET("/api/backups/:id/download", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		found := false

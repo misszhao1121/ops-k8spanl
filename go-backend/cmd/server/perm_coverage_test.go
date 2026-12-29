@@ -29,7 +29,8 @@ var permExemptWriteRoutes = map[string]string{
 var routeRe = regexp.MustCompile(`\br\.(GET|POST|PATCH|PUT|DELETE)\("(/api/[^"]*)"`)
 
 // permRe 匹配带权限点的路由注册语句。
-var permRe = regexp.MustCompile(`\br\.Perm\("[^"]+"\)\.(GET|POST|PATCH|PUT|DELETE)\("(/api/[^"]*)"`)
+// 权限点既可能是字面量（r.Perm("platform:users")），也可能是常量（r.Perm(permUsers)）。
+var permRe = regexp.MustCompile(`\br\.Perm\((?:"[^"]+"|[A-Za-z_][\w]*)\)\.(GET|POST|PATCH|PUT|DELETE)\("(/api/[^"]*)"`)
 
 // TestWriteRoutesHavePermission 扫描全部源文件，确保写操作路由都绑定了权限点。
 func TestWriteRoutesHavePermission(t *testing.T) {
@@ -81,6 +82,57 @@ func TestWriteRoutesHavePermission(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("以下写路由未绑定权限点（请用 r.Perm(\"...\").METHOD(...) 注册）：\n  %s",
 			strings.Join(missing, "\n  "))
+	}
+}
+
+// sensitiveGetRoutes 必须绑定权限点的只读路由（返回凭据或敏感数据）。
+//
+// 写路由由 TestWriteRoutesHavePermission 覆盖；
+// 这里补上「读」侧的敏感接口——它们的危害不亚于写操作：
+//   - kubeconfig 明文导出（含集群凭据）
+//   - SSH 私钥列表
+//   - 审计日志与平台日志导出
+//   - 备份文件下载
+var sensitiveGetRoutes = []string{
+	"GET /api/k8s/clusters/:id/kubeconfig",
+	"GET /api/collect/keys",
+	"GET /api/logs/export",
+	"GET /api/reports/export",
+	"GET /api/audit/events",
+	"GET /api/audit/export",
+	"GET /api/backups/:id/download",
+	"GET /api/database/connections",
+	"GET /api/database/connections/:id/meta",
+	"GET /api/database/kinds",
+}
+
+// TestSensitiveGetRoutesHavePermission 校验敏感只读路由都绑定了权限点。
+func TestSensitiveGetRoutesHavePermission(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("扫描文件失败: %v", err)
+	}
+	permitted := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("读取 %s 失败: %v", f, err)
+		}
+		for _, m := range permRe.FindAllStringSubmatch(string(src), -1) {
+			permitted[m[1]+" "+m[2]] = true
+		}
+	}
+	missing := []string{}
+	for _, route := range sensitiveGetRoutes {
+		if !permitted[route] {
+			missing = append(missing, route)
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("以下敏感只读路由未绑定权限点：\n  %s", strings.Join(missing, "\n  "))
 	}
 }
 

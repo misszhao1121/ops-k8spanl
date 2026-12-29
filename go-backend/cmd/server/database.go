@@ -17,12 +17,12 @@ func initDatabase() {
 // registerDatabaseRoutes 注册数据库连接管理相关路由。
 func registerDatabaseRoutes(r *httpapiRouter) {
 	// 支持的数据库类型
-	r.GET("/api/database/kinds", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).GET("/api/database/kinds", func(c *ctxT) (any, error) {
 		return map[string]any{"kinds": dbconn.Kinds()}, nil
 	})
 
 	// 连接列表（脱敏）
-	r.GET("/api/database/connections", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).GET("/api/database/connections", func(c *ctxT) (any, error) {
 		return map[string]any{"connections": dbConnStore.List()}, nil
 	})
 
@@ -113,7 +113,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 元数据浏览（databases / tables / columns / indexes）
-	r.GET("/api/database/connections/:id/meta", func(c *ctxT) (any, error) {
+	r.Perm(permServersWrite).GET("/api/database/connections/:id/meta", func(c *ctxT) (any, error) {
 		conn := dbConnStore.Find(c.Params["id"])
 		if conn == nil {
 			return nil, notFound("数据库连接不存在")

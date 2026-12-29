@@ -67,7 +67,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	r.GET("/api/collect/keys", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").GET("/api/collect/keys", func(c *ctxT) (any, error) {
 		return map[string]any{"keys": collectStore.ListKeys()}, nil
 	})
 

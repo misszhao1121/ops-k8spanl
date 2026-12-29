@@ -174,7 +174,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return k8sClient.Probe(k8sStore, *rec), nil
 	})
 
-	r.GET("/api/k8s/clusters/:id/kubeconfig", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").GET("/api/k8s/clusters/:id/kubeconfig", func(c *ctxT) (any, error) {
 		if cfg.Get("K8S_ALLOW_EXPORT") != "1" {
 			return nil, httpapiErr(403, "凭据导出未开启。确认需要后在服务端设置 K8S_ALLOW_EXPORT=1（凭据明文保存在 k8s-clusters.json，也可直接到服务器上取回）。")
 		}
