@@ -91,26 +91,51 @@ func startRuleEvaluationScheduler() {
 
 // startBackupScheduler 定时自动备份调度器。
 //
-// 备份频率由配置项 BACKUP_INTERVAL_HOURS 控制（默认 24 小时，0 表示关闭）。
+// 备份频率由配置项控制：
+//   - BACKUP_INTERVAL_MINUTES：周期（分钟）。未设置时回落到 BACKUP_INTERVAL_HOURS（小时，默认 24）。
+//   - 0 表示关闭定时备份（仍可手动备份）。
+//
 // 同时按 BACKUP_KEEP 保留最近若干份备份（默认 7 份），避免磁盘无限增长。
+//
+// 行为：启动后先等待 1 分钟让数据库写入稳定，随即执行一次备份，
+// 之后按周期执行——避免每次重启都要等满一个周期才产生备份。
 func startBackupScheduler() {
-	intervalHours := intOf(cfg.GetOr("BACKUP_INTERVAL_HOURS", "24"))
-	if intervalHours <= 0 {
-		logPlatform("system", "定时备份已关闭（BACKUP_INTERVAL_HOURS=0）")
+	interval := backupInterval()
+	if interval <= 0 {
+		logPlatform("system", "定时备份已关闭（BACKUP_INTERVAL_MINUTES=0）")
 		return
 	}
 	keep := intOf(cfg.GetOr("BACKUP_KEEP", "7"))
 	go func() {
 		// 启动后延迟 1 分钟，等数据库写入稳定
 		time.Sleep(time.Minute)
-		interval := time.Duration(intervalHours) * time.Hour
+		// 首次立即执行一次备份
+		runAutoBackup(keep)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
 			runAutoBackup(keep)
 		}
 	}()
-	logPlatform("system", fmt.Sprintf("定时备份调度器已启动（每 %d 小时，保留 %d 份）", intervalHours, keep))
+	logPlatform("system", fmt.Sprintf("定时备份调度器已启动（每 %s，保留 %d 份）", interval, keep))
+}
+
+// backupInterval 解析备份周期，返回时长（0 表示关闭）。
+//
+// 优先取 BACKUP_INTERVAL_MINUTES（分钟级，便于精细控制），
+// 否则取 BACKUP_INTERVAL_HOURS（小时级，默认 24）。
+func backupInterval() time.Duration {
+	if v := cfg.Get("BACKUP_INTERVAL_MINUTES"); v != "" {
+		if n := intOf(v); n > 0 {
+			return time.Duration(n) * time.Minute
+		}
+		return 0
+	}
+	hours := intOf(cfg.GetOr("BACKUP_INTERVAL_HOURS", "24"))
+	if hours <= 0 {
+		return 0
+	}
+	return time.Duration(hours) * time.Hour
 }
 
 // runAutoBackup 执行一次自动备份并清理过期备份。
