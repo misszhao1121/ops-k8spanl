@@ -139,9 +139,11 @@ func registerSSHRoutes(r *httpapiRouter) {
 			return nil, badRequest("缺少 serverId 或 dir")
 		}
 		if err := sshHub.Mkdir(serverID, dir); err != nil {
+			auditSSH(c.Request, "SSH 创建目录", serverID, dir, true)
 			return nil, httpapiErr(502, err.Error())
 		}
 		logPlatform("ssh", fmt.Sprintf("远程创建目录 %s", dir))
+		auditSSH(c.Request, "SSH 创建目录", serverID, dir, false)
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -164,9 +166,11 @@ func registerSSHRoutes(r *httpapiRouter) {
 		}
 		res, err := sshHub.Exec(serverID, command, timeout)
 		if err != nil {
+			auditSSH(c.Request, "SSH 执行命令", serverID, command, true)
 			return nil, httpapiErr(502, err.Error())
 		}
 		logPlatform("ssh", fmt.Sprintf("远程执行命令（%s）：%s", serverID, command))
+		auditSSH(c.Request, "SSH 执行命令", serverID, command, false)
 		return map[string]any{"ok": true, "result": res}, nil
 	})
 
@@ -182,8 +186,10 @@ func registerSSHRoutes(r *httpapiRouter) {
 		}
 		local, size, err := sshHub.Download(serverID, remotePath)
 		if err != nil {
+			auditSSH(c.Request, "SSH 下载文件", serverID, remotePath, true)
 			return nil, httpapiErr(502, err.Error())
 		}
+		auditSSH(c.Request, "SSH 下载文件", serverID, remotePath, false)
 		// 返回临时下载链接（5 分钟有效），避免把二进制塞进 JSON，
 		// 与前端期望的 blobUrl 协议一致（Node 版同此设计）。
 		dlID := makeID("dl")
@@ -220,9 +226,11 @@ func registerSSHRoutes(r *httpapiRouter) {
 		}
 		defer os.Remove(localPath)
 		if err := sshHub.Upload(serverID, localPath, remotePath); err != nil {
+			auditSSH(c.Request, "SSH 上传文件", serverID, remotePath, true)
 			return nil, httpapiErr(502, err.Error())
 		}
 		logPlatform("ssh", fmt.Sprintf("上传文件到 %s:%s", serverID, remotePath))
+		auditSSH(c.Request, "SSH 上传文件", serverID, remotePath, false)
 		return map[string]any{"ok": true}, nil
 	})
 }

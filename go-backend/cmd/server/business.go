@@ -48,6 +48,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("server", "添加服务器 "+name)
 		d.Persist()
+		recordAuditSimple(c.Request, "新增服务器", auditCatHost, name, "新增服务器 "+name)
 		return rec, nil
 	})
 
@@ -108,6 +109,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("server", fmt.Sprintf("修改服务器 %v", rec["name"]))
 		d.Persist()
+		recordAuditSimple(c.Request, "修改服务器", auditCatHost, c.Params["id"], "修改服务器 "+c.Params["id"])
 		return rec, nil
 	})
 
@@ -129,6 +131,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 			return nil, notFound("服务器不存在")
 		}
 		logPlatform("server", "删除服务器 "+id)
+		recordAuditSimple(c.Request, "删除服务器", auditCatHost, id, "删除服务器 "+id)
 		d.Persist()
 		return map[string]any{"ok": true}, nil
 	})
@@ -163,6 +166,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("monitor", "新增服务监控 "+name)
 		d.Persist()
+		recordAuditSimple(c.Request, "新增服务监控", auditCatHost, name, "新增服务监控 "+name)
 		return rec, nil
 	})
 
@@ -231,6 +235,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		rec := target
 		d.Unlock()
 		d.Persist()
+		recordAuditSimple(c.Request, "修改服务监控", auditCatHost, c.Params["id"], "修改服务监控 "+c.Params["id"])
 		return rec, nil
 	})
 
@@ -253,6 +258,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		}
 		logPlatform("monitor", "删除服务监控 "+id)
 		d.Persist()
+		recordAuditSimple(c.Request, "删除服务监控", auditCatHost, c.Params["id"], "删除服务监控 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -280,6 +286,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("alert", "创建人工告警 "+title)
 		d.Persist()
+		recordAuditSimple(c.Request, "人工创建告警", auditCatHost, title, "人工创建告警："+title)
 		return rec, nil
 	})
 
@@ -346,6 +353,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("rule", "新增告警规则 "+fmt.Sprint(rec["name"]))
 		d.Persist()
+		recordAuditSimple(c.Request, "新增告警规则", auditCatHost, fmt.Sprint(rec["name"]), "新增告警规则 "+fmt.Sprint(rec["name"]))
 		return rec, nil
 	})
 
@@ -387,6 +395,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		rec := target
 		d.Unlock()
 		d.Persist()
+		recordAuditSimple(c.Request, "修改告警规则", auditCatHost, c.Params["id"], "修改告警规则 "+c.Params["id"])
 		return rec, nil
 	})
 
@@ -409,6 +418,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		}
 		logPlatform("rule", "删除规则 "+id)
 		d.Persist()
+		recordAuditSimple(c.Request, "删除告警规则", auditCatHost, c.Params["id"], "删除告警规则 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -434,6 +444,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("template", "新增监控模板 "+name)
 		d.Persist()
+		recordAuditSimple(c.Request, "新增监控模板", auditCatHost, name, "新增监控模板 "+name)
 		return rec, nil
 	})
 
@@ -470,6 +481,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		rec := target
 		d.Unlock()
 		d.Persist()
+		recordAuditSimple(c.Request, "修改监控模板", auditCatHost, c.Params["id"], "修改监控模板 "+c.Params["id"])
 		return rec, nil
 	})
 
@@ -505,6 +517,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		d.Unlock()
 		logPlatform("template", "删除模板 "+fmt.Sprint(target["name"]))
 		d.Persist()
+		recordAuditSimple(c.Request, "删除监控模板", auditCatHost, c.Params["id"], "删除监控模板 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -518,6 +531,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 
 	// ---- 备份 ----
 	r.Perm("platform:backup-write").POST("/api/backups", func(c *ctxT) (any, error) {
+		recordAuditSimple(c.Request, "创建备份", auditCatBackup, "backup", "创建运维数据快照")
 		return createBackup(""), nil
 	})
 
@@ -583,6 +597,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		}
 		d.Unlock()
 		logPlatform("settings", "平台设置已更新")
+		recordAuditSimple(c.Request, "修改平台设置", auditCatSetting, "settings", "平台设置已更新")
 		d.Persist()
 		return out, nil
 	})

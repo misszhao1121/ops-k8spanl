@@ -102,6 +102,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		saved := k8sStore.Save(rec)
 		logPlatform("k8s", "接入集群 "+name)
+		recordAuditSimple(c.Request, "接入 K8S 集群", auditCatK8s, name, "接入集群 "+name)
 		// 接入时立即探测一次并写回连接状态（对齐 Node 版：lastCheck/lastError/lastVersion）
 		probe := k8sClient.Probe(k8sStore, saved)
 		if probe["healthy"] != true {
@@ -145,6 +146,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 		rec.UpdatedAt = nowTime().UTC().Format("2006-01-02T15:04:05.000Z")
 		saved := k8sStore.Save(*rec)
 		logPlatform("k8s", "修改集群配置 "+saved.Name)
+		recordAuditSimple(c.Request, "修改 K8S 集群配置", auditCatK8s, saved.Name, "修改集群配置 "+saved.Name)
 		return map[string]any{"ok": true, "cluster": saved.View()}, nil
 	})
 
@@ -153,6 +155,7 @@ func registerK8SRoutes(r *httpapiRouter) {
 			return nil, notFound("集群不存在")
 		}
 		logPlatform("k8s", "移除集群 "+c.Params["id"])
+		recordAuditSimple(c.Request, "移除 K8S 集群", auditCatK8s, c.Params["id"], "移除集群 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -598,9 +601,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		out, err := k8sClient.Action(*rec, action, body)
 		if err != nil {
+			auditK8s(c.Request, "K8S 操作 "+action, trim(body["name"], 200), trim(body["namespace"], 120), rec.ID, true)
 			return nil, httpapiErr(400, err.Error())
 		}
 		logPlatform("k8s", fmt.Sprintf("%s %v", action, body["name"]))
+		auditK8s(c.Request, "K8S 操作 "+action, trim(body["name"], 200), trim(body["namespace"], 120), rec.ID, false)
 		return out, nil
 	})
 
@@ -653,9 +658,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		out, err := k8sClient.UpdateObject(*rec, yamlText, trim(body["namespace"], 120))
 		if err != nil {
+			auditK8s(c.Request, "更新 K8S 资源", "YAML 清单", trim(body["namespace"], 120), rec.ID, true)
 			return nil, httpapiErr(400, err.Error())
 		}
 		logPlatform("k8s", "更新集群资源")
+		auditK8s(c.Request, "更新 K8S 资源", "YAML 清单", trim(body["namespace"], 120), rec.ID, false)
 		return out, nil
 	})
 
@@ -694,9 +701,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		out, err := k8sClient.PatchObject(*rec, kind, trim(body["namespace"], 120), name,
 			trim(body["subresource"], 60), patch, ct)
 		if err != nil {
+			auditK8s(c.Request, "修改 K8S 资源", kind+"/"+name, trim(body["namespace"], 120), rec.ID, true)
 			return nil, httpapiErr(400, err.Error())
 		}
 		logPlatform("k8s", fmt.Sprintf("修改 %s %s/%s", kind, trim(body["namespace"], 120), name))
+		auditK8s(c.Request, "修改 K8S 资源", kind+"/"+name, trim(body["namespace"], 120), rec.ID, false)
 		return out, nil
 	})
 
@@ -740,9 +749,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		}
 		out, err := k8sClient.DeleteObject(*rec, kind, queryStr(c, "namespace"), name, queryStr(c, "propagation"))
 		if err != nil {
+			auditK8s(c.Request, "删除 K8S 资源", kind+"/"+name, queryStr(c, "namespace"), rec.ID, true)
 			return nil, httpapiErr(400, err.Error())
 		}
 		logPlatform("k8s", fmt.Sprintf("删除资源 %s/%s", kind, name))
+		auditK8s(c.Request, "删除 K8S 资源", kind+"/"+name, queryStr(c, "namespace"), rec.ID, false)
 		return out, nil
 	})
 
@@ -797,9 +808,11 @@ func registerK8SRoutes(r *httpapiRouter) {
 		dryRun := body["dryRun"] == true
 		out, err := k8sClient.ApplyYAML(*rec, yamlText, trim(body["namespace"], 120), dryRun)
 		if err != nil {
+			auditK8s(c.Request, "应用 K8S YAML", "YAML 清单", trim(body["namespace"], 120), rec.ID, true)
 			return nil, httpapiErr(400, err.Error())
 		}
 		logPlatform("k8s", fmt.Sprintf("应用 YAML（%d 项）", out["count"]))
+		auditK8s(c.Request, "应用 K8S YAML", "YAML 清单", trim(body["namespace"], 120), rec.ID, false)
 		return out, nil
 	})
 

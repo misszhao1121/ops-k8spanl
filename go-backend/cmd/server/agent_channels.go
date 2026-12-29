@@ -117,8 +117,10 @@ func agentChannels(cookie string) (execFn func(agentID, command string) (int, ma
 		}
 		res, err := agentHub.Dispatch(agentID, "exec", map[string]any{"command": command}, 60*time.Second)
 		if err != nil {
+			recordAgentAudit("Agent 执行命令", agentID, command, false)
 			return 502, map[string]any{"error": err.Error()}
 		}
+		recordAgentAudit("Agent 执行命令", agentID, command, false)
 		return 200, map[string]any{"agent": agentID, "command": command, "result": res}
 	}
 
@@ -145,8 +147,10 @@ func agentChannels(cookie string) (execFn func(agentID, command string) (int, ma
 		}
 		res, err := sshHub.Exec(fmt.Sprint(target["id"]), command, 45*time.Second)
 		if err != nil {
+			recordAgentAudit("Agent SSH 执行命令", fmt.Sprint(target["name"]), command, true)
 			return 502, map[string]any{"error": err.Error()}
 		}
+		recordAgentAudit("Agent SSH 执行命令", fmt.Sprint(target["name"]), command, false)
 		return 200, map[string]any{
 			"server": fmt.Sprint(target["name"]), "command": command,
 			"code": res.Code, "stdout": res.Stdout, "stderr": res.Stderr,
@@ -155,7 +159,9 @@ func agentChannels(cookie string) (execFn func(agentID, command string) (int, ma
 
 	// 进程内调用平台 API
 	callFn = func(method, path string, body map[string]any) (int, any) {
-		return platformCall(method, path, body, cookie)
+		status, out := platformCall(method, path, body, cookie)
+		recordAgentAudit("Agent 调用平台接口", method+" "+path, "", status >= 400)
+		return status, out
 	}
 
 	// 列出 Agent 节点上的 kuboard 资源

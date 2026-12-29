@@ -543,6 +543,7 @@ func registerRegistryRoutes(r *httpapiRouter) {
 				return nil, httpapiErr(502, "manifest 上传失败："+err.Error())
 			}
 		}
+		recordAuditSimple(c.Request, "推送镜像", auditCatReg, repo, "推送镜像到 "+repo+":"+strings.Join(useTags, ","))
 		return map[string]any{
 			"ok": true, "repo": repo, "tags": useTags,
 			"layers": layerCount, "configDigest": configDigest,
@@ -773,6 +774,9 @@ func registerHelmRoutes(r *httpapiRouter) {
 		}
 		helmStore.SaveApp(app)
 		logPlatform("helm", fmt.Sprintf("安装应用 %s（%s %s）到命名空间 %s", releaseName, entry.Name, entry.Version, namespace))
+		recordAudit(c.Request, auditEvent{Action: "安装 Helm 应用", Category: auditCatK8s,
+			Target: releaseName, TargetKind: "helm-release", Namespace: namespace, ClusterID: clusterID,
+			Result: auditOK, Message: "安装 Chart " + chartName + " 为 " + releaseName})
 		return map[string]any{"ok": true, "app": app, "manifests": manifestList}, nil
 	})
 

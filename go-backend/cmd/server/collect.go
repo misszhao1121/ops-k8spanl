@@ -54,6 +54,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		out.Password = ""
 		out.Token = ""
 		logPlatform("collect", "新增采集数据源 "+name)
+		recordAuditSimple(c.Request, "新增采集源", auditCatCollect, name, "新增采集源 "+name)
 		return map[string]any{"ok": true, "source": out}, nil
 	})
 
@@ -62,6 +63,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 			return nil, notFound("数据源不存在")
 		}
 		logPlatform("collect", "删除采集源 "+c.Params["id"])
+		recordAuditSimple(c.Request, "删除采集源", auditCatCollect, c.Params["id"], "删除采集源 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -95,6 +97,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 			return nil, badRequest(err.Error())
 		}
 		logPlatform("collect", "新增 SSH 私钥 "+name)
+		recordAuditSimple(c.Request, "新增 SSH 私钥", auditCatCollect, name, "新增 SSH 私钥 "+name)
 		return map[string]any{"ok": true, "key": map[string]any{
 			"id": entry.ID, "name": entry.Name, "type": entry.Type,
 			"bits": entry.Bits, "fingerprint": entry.Fingerprint, "createdAt": entry.CreatedAt,
@@ -105,6 +108,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		if !collectStore.RemoveKey(c.Params["id"]) {
 			return nil, notFound("私钥不存在")
 		}
+		recordAuditSimple(c.Request, "删除 SSH 私钥", auditCatCollect, c.Params["id"], "删除 SSH 私钥 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 

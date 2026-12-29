@@ -41,6 +41,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 			return nil, httpapiErr(500, err.Error())
 		}
 		logPlatform("database", fmt.Sprintf("新增数据库连接 %s（%s）", saved.Name, saved.Kind))
+		recordAuditSimple(c.Request, "新增数据库连接", auditCatSQL, saved.Name, "新增数据库连接 "+saved.Name)
 		return map[string]any{"ok": true, "connection": saved.Public()}, nil
 	})
 
@@ -55,6 +56,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 			return nil, notFound(err.Error())
 		}
 		logPlatform("database", "修改数据库连接 "+updated.Name)
+		recordAuditSimple(c.Request, "修改数据库连接", auditCatSQL, c.Params["id"], "修改数据库连接 "+c.Params["id"])
 		return map[string]any{"ok": true, "connection": updated.Public()}, nil
 	})
 
@@ -64,6 +66,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 			return nil, notFound("数据库连接不存在")
 		}
 		logPlatform("database", "删除数据库连接 "+c.Params["id"])
+		recordAuditSimple(c.Request, "删除数据库连接", auditCatSQL, c.Params["id"], "删除数据库连接 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -97,12 +100,15 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		}
 		res, err := dbconn.Query(conn, sqlText)
 		if err != nil {
+			auditSQL(c.Request, conn.Name, sqlText, 0, true)
 			return map[string]any{"ok": false, "error": err.Error()}, nil
 		}
 		if res.IsMutation {
 			logPlatform("database", fmt.Sprintf("执行 SQL（%s）：%s", conn.Name,
 				truncateForLog(sqlText, 120)))
 		}
+		// 审计：所有 SQL 执行都留痕（写操作影响数据面，读操作影响分析面）
+		auditSQL(c.Request, conn.Name, sqlText, res.RowCount, false)
 		return map[string]any{"ok": true, "result": res}, nil
 	})
 

@@ -76,6 +76,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		u.PasswordSalt, u.PasswordHash = rbac.HashPassword(password, "")
 		saved := rbacStore.SaveUser(u)
 		logPlatform("rbac", fmt.Sprintf("保存用户 %s", saved.Username))
+		recordAuditSimple(c.Request, "新增用户", auditCatRBAC, username, "新增用户 "+username)
 		return map[string]any{
 			"id": saved.ID, "username": saved.Username, "displayName": saved.DisplayName,
 			"enabled": saved.Enabled, "roles": saved.Roles, "createdAt": saved.CreatedAt,
@@ -91,6 +92,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 			return nil, notFound("用户不存在")
 		}
 		logPlatform("rbac", "删除用户 "+id)
+		recordAuditSimple(c.Request, "删除用户", auditCatRBAC, c.Params["id"], "删除用户 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -128,6 +130,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 			Permissions: perms, Projects: "*",
 		}
 		saved := rbacStore.SaveRole(role)
+		recordAuditSimple(c.Request, "新增角色", auditCatRBAC, name, "新增角色 "+name)
 		return map[string]any{
 			"id": saved.ID, "name": saved.Name, "builtin": saved.Builtin,
 			"description": saved.Description, "permissions": saved.Permissions, "projects": saved.Projects,
@@ -139,6 +142,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		if !rbacStore.RemoveRole(id) {
 			return nil, badRequest("内置角色不可删除或角色不存在")
 		}
+		recordAuditSimple(c.Request, "删除角色", auditCatRBAC, c.Params["id"], "删除角色 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -169,6 +173,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 			ClusterID:   trim(body["clusterId"], 60),
 		}
 		saved := rbacStore.SaveProject(p)
+		recordAuditSimple(c.Request, "新增项目", auditCatRBAC, name, "新增项目 "+name)
 		return map[string]any{
 			"id": saved.ID, "name": saved.Name, "displayName": saved.DisplayName, "clusterId": saved.ClusterID,
 		}, nil
@@ -178,6 +183,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		if !rbacStore.RemoveProject(c.Params["id"]) {
 			return nil, notFound("项目不存在")
 		}
+		recordAuditSimple(c.Request, "删除项目", auditCatRBAC, c.Params["id"], "删除项目 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 
@@ -234,19 +240,30 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
 		}
-		return saveNotifyChannel(body, makeID("notify"))
+		ch, err := saveNotifyChannel(body, makeID("notify"))
+		if err != nil {
+			return nil, err
+		}
+		recordAuditSimple(c.Request, "新增通知渠道", auditCatNotify, trim(body["name"], 120), "新增通知渠道 "+trim(body["name"], 120))
+		return ch, nil
 	})
 	r.Perm("platform:settings").PUT("/api/notify/channels/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
 		}
-		return saveNotifyChannel(body, c.Params["id"])
+		ch, err := saveNotifyChannel(body, c.Params["id"])
+		if err != nil {
+			return nil, err
+		}
+		recordAuditSimple(c.Request, "修改通知渠道", auditCatNotify, c.Params["id"], "修改通知渠道 "+trim(body["name"], 120))
+		return ch, nil
 	})
 	r.Perm("platform:settings").DELETE("/api/notify/channels/:id", func(c *ctxT) (any, error) {
 		if !removeNotifyChannel(c.Params["id"]) {
 			return nil, badRequest("通知渠道不存在")
 		}
+		recordAuditSimple(c.Request, "删除通知渠道", auditCatNotify, c.Params["id"], "删除通知渠道 "+c.Params["id"])
 		return map[string]any{"ok": true}, nil
 	})
 	r.Perm("platform:settings").POST("/api/notify/channels/:id/test", func(c *ctxT) (any, error) {
