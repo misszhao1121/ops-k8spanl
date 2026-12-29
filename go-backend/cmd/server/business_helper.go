@@ -47,53 +47,143 @@ func validateMonitorURL(raw string) error {
 }
 
 // isPrivateIP 判断是否为私网/回环地址。
+//
+// 覆盖范围与 Node 基线 isPrivateIp 对齐，并额外覆盖：
+//   - 100.64.0.0/10（CGNAT / Tailscale 网段，Go 的 IsPrivate 不含）
+//   - 0.0.0.0/8（当前网络）
+//   - 224.0.0.0/4（组播）
 func isPrivateIP(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return true
+	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
 		return true
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
+		// 域名：不在此判定，交由 DNS 解析后判断（见 resolveHostIPs）
 		return false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	if isPrivateIPLiteral(ip) {
 		return true
 	}
-	return ip.IsUnspecified()
+	// IPv6 映射的 IPv4（::ffff:10.0.0.1）也要判定
+	if v4 := ip.To4(); v4 != nil {
+		return isPrivateIPLiteral(v4)
+	}
+	return false
+}
+
+// isPrivateIPLiteral 判断字面 IP 是否属于禁止访问的网段。
+func isPrivateIPLiteral(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	// CGNAT / Tailscale：100.64.0.0/10（Go 的 IsPrivate 不覆盖）
+	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+		// 0.0.0.0/8（当前网络）
+		if v4[0] == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveHostIPs 解析主机名返回其全部 IP 地址。
+func resolveHostIPs(host string) ([]net.IP, error) {
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil, err
+	}
+	return ips, nil
+}
+
+// hostResolvesToPrivate 判断主机是否解析到私网地址（SSRF 防护）。
+//
+// 与 Node 基线一致：拨测前解析 DNS，若任一解析结果落在私网段则拒绝。
+// 字面 IP 直接判定，无需解析。
+func hostResolvesToPrivate(host string) (bool, error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return true, fmt.Errorf("缺少主机名")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return isPrivateIPLiteral(ip) || isPrivateIPLiteral(ip.To4()), nil
+	}
+	ips, err := resolveHostIPs(host)
+	if err != nil {
+		return false, fmt.Errorf("DNS 解析失败：%w", err)
+	}
+	for _, ip := range ips {
+		if isPrivateIPLiteral(ip) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // checkMonitor 对监控执行一次 HTTP 拨测。
 func checkMonitor(m store.Row) map[string]any {
 	m["lastChecked"] = db.NowISO()
 	m["demo"] = false
-	u := trim(m["url"], 500)
 	expected := intOf(m["expectedStatus"])
 	if expected == 0 {
 		expected = 200
 	}
 	start := time.Now()
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	probeURL := trim(m["url"], 500)
+	req, err := http.NewRequest(http.MethodGet, probeURL, nil)
 	if err != nil {
 		m["status"] = "down"
 		m["latency"] = 0
 		m["message"] = trim(err.Error(), 150)
 	} else {
 		req.Header.Set("User-Agent", "GuanXing-Monitor/1.0")
-		resp, err := client.Do(req)
-		if err != nil {
-			m["status"] = "down"
-			m["latency"] = 0
-			m["message"] = trim(err.Error(), 150)
-		} else {
-			defer resp.Body.Close()
-			m["latency"] = time.Since(start).Milliseconds()
-			m["httpStatus"] = resp.StatusCode
-			if resp.StatusCode == expected {
-				m["status"] = "up"
-				m["message"] = fmt.Sprintf("HTTP %d", resp.StatusCode)
-			} else {
+		// SSRF 防护：拨测前解析 DNS，任一解析结果落在私网段即拒绝。
+		// 只在创建时校验字面 IP 不够——域名可在解析后指向内网地址
+		// （例如云元数据服务 169.254.169.254）。
+		blocked := false
+		if !cfg.PrivateMonitors {
+			priv, perr := hostResolvesToPrivate(req.URL.Hostname())
+			switch {
+			case perr != nil:
 				m["status"] = "down"
-				m["message"] = fmt.Sprintf("HTTP %d", resp.StatusCode)
+				m["latency"] = 0
+				m["message"] = trim(perr.Error(), 150)
+				blocked = true
+			case priv:
+				m["status"] = "down"
+				m["latency"] = 0
+				m["message"] = "DNS 解析至私网地址，检查已阻止"
+				blocked = true
+			}
+		}
+		if !blocked {
+			resp, derr := client.Do(req)
+			if derr != nil {
+				m["status"] = "down"
+				m["latency"] = 0
+				m["message"] = trim(derr.Error(), 150)
+			} else {
+				defer resp.Body.Close()
+				m["latency"] = time.Since(start).Milliseconds()
+				m["httpStatus"] = resp.StatusCode
+				if resp.StatusCode == expected {
+					m["status"] = "up"
+					m["message"] = fmt.Sprintf("HTTP %d", resp.StatusCode)
+				} else {
+					m["status"] = "down"
+					m["message"] = fmt.Sprintf("HTTP %d", resp.StatusCode)
+				}
 			}
 		}
 	}
