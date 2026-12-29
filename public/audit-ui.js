@@ -6,7 +6,26 @@
  *   audit-log    审计事件（可检索、可导出 CSV）
  *   change-plans 变更计划审批（同意 / 驳回 / 回滚）
  */
-const AUD = { state: { events: [], plans: [], stats: null, filters: { q: '', action: '', result: '' } } };
+const AUD = { state: { events: [], plans: [], stats: null, filters: { q: '', action: '', category: '', result: '' } } };
+
+/* 审计分类中文名与配色 */
+const AUDIT_CATEGORY = {
+  auth: { label: '登录认证', color: '' },
+  'permission-denied': { label: '权限拒绝', color: 'red' },
+  sql: { label: '数据库', color: 'amber' },
+  ssh: { label: 'SSH 远程', color: 'amber' },
+  k8s: { label: '容器平台', color: '' },
+  registry: { label: '镜像仓库', color: '' },
+  host: { label: '主机与告警', color: '' },
+  collect: { label: '采集配置', color: '' },
+  rbac: { label: '用户与权限', color: '' },
+  backup: { label: '备份', color: '' },
+  setting: { label: '系统设置', color: '' },
+  notify: { label: '通知渠道', color: '' },
+  agent: { label: 'AI Agent', color: 'amber' },
+};
+const auditCatLabel = (c) => (AUDIT_CATEGORY[c] ? AUDIT_CATEGORY[c].label : (c || '未分类'));
+const auditCatColor = (c) => (AUDIT_CATEGORY[c] ? AUDIT_CATEGORY[c].color : '');
 window.AUD = AUD;
 
 const audApi = (path, method = 'GET', data) => api(path, method, data);
@@ -17,6 +36,7 @@ async function auditLogPage() {
   const params = new URLSearchParams();
   if (f.q) params.set('q', f.q);
   if (f.action) params.set('action', f.action);
+  if (f.category) params.set('category', f.category);
   if (f.result) params.set('result', f.result);
   let data = { events: [], stats: null, riskyActions: {} };
   let error = '';
@@ -26,16 +46,19 @@ async function auditLogPage() {
   const rows = AUD.state.events.map((e) => `<tr>
     <td class="name-col"><b>${h(e.actorName || e.actor)}</b><div class="k8s-sub">${h(e.ip || '—')}</div></td>
     <td><span class="k8s-sub">${fmtFull(e.time)}</span></td>
-    <td>${chip(e.action || '—', e.action && e.action.includes('delete') ? 'red' : e.action && e.action.includes('update') ? 'amber' : '')}</td>
+    <td>${chip(e.action || '—', e.action && e.action.includes('delete') ? 'red' : e.action && e.action.includes('update') ? 'amber' : '')}
+      <div class="k8s-sub">${chip(auditCatLabel(e.category), auditCatColor(e.category))}</div></td>
     <td><span class="k8s-msg" title="${h(e.target)}">${h(e.target || '—')}</span>${e.namespace ? `<div class="k8s-sub">${h(e.namespace)}</div>` : ''}</td>
     <td>${e.result === 'success' ? chip('成功', 'green') : chip('失败', 'red')}</td>
     <td><span class="k8s-msg" title="${h(e.message)}">${h(e.message || '—')}</span>
       ${(e.changes || []).length ? `<div class="k8s-sub">${e.changes.map((c) => h(`${c.field}: ${c.from || '空'} → ${c.to}`)).join('<br/>')}</div>` : ''}</td>
   </tr>`).join('');
   const actionOptions = Object.entries(st.byAction || {}).sort((a, b) => b[1] - a[1]);
+  const catOptions = Object.entries(st.byCategory || {}).sort((a, b) => b[1] - a[1]);
   return `<div class="toolbar"><div class="toolbar-left">
       <input class="input search" id="au-q" placeholder="搜索操作人 / 动作 / 对象 / 说明" value="${h(f.q)}" style="min-width:260px"/>
       <select class="select" id="au-action"><option value="">全部动作</option>${actionOptions.map(([a, n]) => `<option value="${h(a)}" ${f.action === a ? 'selected' : ''}>${h(a)}（${n}）</option>`).join('')}</select>
+      <select class="select" id="au-category"><option value="">全部分类</option>${catOptions.map(([c, n]) => `<option value="${h(c)}" ${f.category === c ? 'selected' : ''}>${h(auditCatLabel(c))}（${n}）</option>`).join('')}</select>
       <select class="select" id="au-result"><option value="">全部结果</option><option value="success" ${f.result === 'success' ? 'selected' : ''}>成功</option><option value="failed" ${f.result === 'failed' ? 'selected' : ''}>失败</option></select>
       <button class="button small primary" data-action="au-filter">筛选</button>
     </div>
@@ -85,6 +108,7 @@ const audClicks = {
   'au-filter': () => {
     AUD.state.filters.q = (document.getElementById('au-q') || {}).value || '';
     AUD.state.filters.action = (document.getElementById('au-action') || {}).value || '';
+    AUD.state.filters.category = (document.getElementById('au-category') || {}).value || '';
     AUD.state.filters.result = (document.getElementById('au-result') || {}).value || '';
     refreshView();
   },

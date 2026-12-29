@@ -256,13 +256,20 @@ func (s *Store) Stats() map[string]any {
 	events := s.readEvents()
 	byAction := map[string]int{}
 	byActor := map[string]int{}
+	byCategory := map[string]int{}
 	byResult := map[string]int{"success": 0, "failed": 0}
 	for _, e := range events {
 		byAction[e.Action]++
 		byActor[e.Actor]++
+		if e.Category != "" {
+			byCategory[e.Category]++
+		}
 		byResult[e.Result]++
 	}
-	return map[string]any{"total": len(events), "byAction": byAction, "byActor": byActor, "byResult": byResult}
+	return map[string]any{
+		"total": len(events), "byAction": byAction, "byActor": byActor,
+		"byCategory": byCategory, "byResult": byResult,
+	}
 }
 
 // ExportText 导出审计日志为制表符分隔文本。
