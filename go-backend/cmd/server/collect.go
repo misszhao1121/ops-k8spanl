@@ -21,7 +21,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		return map[string]any{"sources": collectStore.List()}, nil
 	})
 
-	r.POST("/api/collect/sources", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").POST("/api/collect/sources", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -57,7 +57,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "source": out}, nil
 	})
 
-	r.DELETE("/api/collect/sources/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").DELETE("/api/collect/sources/:id", func(c *ctxT) (any, error) {
 		if !collectStore.RemoveSource(c.Params["id"]) {
 			return nil, notFound("数据源不存在")
 		}
@@ -69,7 +69,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		return map[string]any{"keys": collectStore.ListKeys()}, nil
 	})
 
-	r.POST("/api/collect/keys", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").POST("/api/collect/keys", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -101,7 +101,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 		}}, nil
 	})
 
-	r.DELETE("/api/collect/keys/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").DELETE("/api/collect/keys/:id", func(c *ctxT) (any, error) {
 		if !collectStore.RemoveKey(c.Params["id"]) {
 			return nil, notFound("私钥不存在")
 		}
@@ -109,7 +109,7 @@ func registerCollectorRoutes(r *httpapiRouter) {
 	})
 
 	// 立即执行一次采集
-	r.POST("/api/collect/run", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").POST("/api/collect/run", func(c *ctxT) (any, error) {
 		result := runCollection()
 		return map[string]any{
 			"ok": true, "probed": result.Probed, "updated": result.Updated,

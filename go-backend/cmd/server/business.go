@@ -14,7 +14,7 @@ import (
 // registerBusinessRoutes 注册核心业务路由（服务器/监控/告警/规则/模板/巡检/备份/设置）。
 func registerBusinessRoutes(r *httpapiRouter) {
 	// ---- 服务器 ----
-	r.POST("/api/servers", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/servers", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -51,7 +51,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.PATCH("/api/servers/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").PATCH("/api/servers/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -111,7 +111,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.DELETE("/api/servers/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").DELETE("/api/servers/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		out := d.Servers[:0]
@@ -134,7 +134,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 服务监控 ----
-	r.POST("/api/monitors", func(c *ctxT) (any, error) {
+	r.Perm("platform:monitors-write").POST("/api/monitors", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -166,7 +166,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.POST("/api/monitors/:id/check", func(c *ctxT) (any, error) {
+	r.Perm("platform:monitors-write").POST("/api/monitors/:id/check", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		var target store.Row
@@ -185,7 +185,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return checkMonitor(target), nil
 	})
 
-	r.PATCH("/api/monitors/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:monitors-write").PATCH("/api/monitors/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -234,7 +234,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.DELETE("/api/monitors/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:monitors-write").DELETE("/api/monitors/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		out := d.Monitors[:0]
@@ -257,7 +257,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 告警 ----
-	r.POST("/api/alerts", func(c *ctxT) (any, error) {
+	r.Perm("platform:alerts-write").POST("/api/alerts", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -283,7 +283,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.PATCH("/api/alerts/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:alerts-write").PATCH("/api/alerts/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -320,7 +320,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 告警规则 ----
-	r.POST("/api/rules", func(c *ctxT) (any, error) {
+	r.Perm("platform:rules-write").POST("/api/rules", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -349,7 +349,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.PATCH("/api/rules/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:rules-write").PATCH("/api/rules/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -390,7 +390,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.DELETE("/api/rules/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:rules-write").DELETE("/api/rules/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		out := d.Rules[:0]
@@ -413,7 +413,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 监控模板 ----
-	r.POST("/api/templates", func(c *ctxT) (any, error) {
+	r.Perm("platform:templates-write").POST("/api/templates", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -437,7 +437,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.PATCH("/api/templates/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:templates-write").PATCH("/api/templates/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -473,7 +473,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 		return rec, nil
 	})
 
-	r.DELETE("/api/templates/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:templates-write").DELETE("/api/templates/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		var target store.Row
@@ -517,7 +517,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 备份 ----
-	r.POST("/api/backups", func(c *ctxT) (any, error) {
+	r.Perm("platform:backup-write").POST("/api/backups", func(c *ctxT) (any, error) {
 		return createBackup(""), nil
 	})
 
@@ -553,7 +553,7 @@ func registerBusinessRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 平台设置 ----
-	r.PATCH("/api/settings", func(c *ctxT) (any, error) {
+	r.Perm("platform:settings").PATCH("/api/settings", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")

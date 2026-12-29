@@ -100,6 +100,7 @@ func checkMonitor(m store.Row) map[string]any {
 	// 失败时生成告警（与 Node 版一致）
 	if trim(m["status"], 20) == "down" {
 		sourceKey := fmt.Sprintf("monitor:%v", m["id"])
+		var newAlert store.Row
 		d.Lock()
 		exists := false
 		for _, a := range d.Alerts {
@@ -109,14 +110,34 @@ func checkMonitor(m store.Row) map[string]any {
 			}
 		}
 		if !exists {
-			d.Alerts = append([]store.Row{{
+			newAlert = store.Row{
 				"id": makeID("alert"), "serverId": trim(m["serverId"], 60),
 				"title":   fmt.Sprintf("服务异常：%v", m["name"]),
 				"message": trim(m["message"], 150),
 				"level":   "critical", "status": "open",
 				"source": "服务监控", "sourceKey": sourceKey,
 				"createdAt": db.NowISO(),
-			}}, d.Alerts...)
+			}
+			d.Alerts = append([]store.Row{newAlert}, d.Alerts...)
+		}
+		d.Unlock()
+		if newAlert != nil {
+			// 推送到外部通知渠道（异步，不阻塞拨测）
+			go notifyAlert(newAlert)
+		}
+	}
+	// 把拨测结果写回存储（m 是副本，必须显式回写，
+	// 否则 lastChecked/status/latency 不会更新，调度器会反复拨测同一条）
+	monitorID := trim(m["id"], 60)
+	if monitorID != "" {
+		d.Lock()
+		for i := range d.Monitors {
+			if trim(d.Monitors[i]["id"], 60) == monitorID {
+				for k, v := range m {
+					d.Monitors[i][k] = v
+				}
+				break
+			}
 		}
 		d.Unlock()
 	}

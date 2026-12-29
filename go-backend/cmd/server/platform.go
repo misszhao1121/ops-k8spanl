@@ -29,7 +29,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- RBAC 用户 ----
-	r.GET("/api/rbac/users", func(c *ctxT) (any, error) {
+	r.Perm("platform:users").GET("/api/rbac/users", func(c *ctxT) (any, error) {
 		users := rbacStore.ListUsers()
 		out := []map[string]any{}
 		for _, u := range users {
@@ -43,7 +43,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"users": out, "roles": rbacStore.ListRoles()}, nil
 	})
 
-	r.POST("/api/rbac/users", func(c *ctxT) (any, error) {
+	r.Perm("platform:users").POST("/api/rbac/users", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -82,7 +82,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.DELETE("/api/rbac/users/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:users").DELETE("/api/rbac/users/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		if id == "builtin-admin" {
 			return nil, badRequest("内置管理员不可删除")
@@ -95,7 +95,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- RBAC 角色 ----
-	r.GET("/api/rbac/roles", func(c *ctxT) (any, error) {
+	r.Perm("platform:roles").GET("/api/rbac/roles", func(c *ctxT) (any, error) {
 		roles := rbacStore.ListRoles()
 		out := []map[string]any{}
 		for _, x := range roles {
@@ -107,7 +107,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"roles": out}, nil
 	})
 
-	r.POST("/api/rbac/roles", func(c *ctxT) (any, error) {
+	r.Perm("platform:roles").POST("/api/rbac/roles", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -134,7 +134,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.DELETE("/api/rbac/roles/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:roles").DELETE("/api/rbac/roles/:id", func(c *ctxT) (any, error) {
 		id := c.Params["id"]
 		if !rbacStore.RemoveRole(id) {
 			return nil, badRequest("内置角色不可删除或角色不存在")
@@ -143,7 +143,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- RBAC 项目 ----
-	r.GET("/api/rbac/projects", func(c *ctxT) (any, error) {
+	r.Perm("platform:projects").GET("/api/rbac/projects", func(c *ctxT) (any, error) {
 		projects := rbacStore.ListProjects()
 		out := []map[string]any{}
 		for _, p := range projects {
@@ -154,7 +154,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return map[string]any{"projects": out}, nil
 	})
 
-	r.POST("/api/rbac/projects", func(c *ctxT) (any, error) {
+	r.Perm("platform:projects").POST("/api/rbac/projects", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -174,7 +174,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		}, nil
 	})
 
-	r.DELETE("/api/rbac/projects/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:projects").DELETE("/api/rbac/projects/:id", func(c *ctxT) (any, error) {
 		if !rbacStore.RemoveProject(c.Params["id"]) {
 			return nil, notFound("项目不存在")
 		}
@@ -209,7 +209,7 @@ func registerPlatformRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 审计日志 ----
-	r.GET("/api/audit/events", func(c *ctxT) (any, error) {
+	r.Perm("platform:audit-read").GET("/api/audit/events", func(c *ctxT) (any, error) {
 		q := c.Request.URL.Query()
 		limit := 200
 		if v := q.Get("limit"); v != "" {
@@ -225,7 +225,51 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		return data, nil
 	})
 
-	r.GET("/api/audit/export", func(c *ctxT) (any, error) {
+	// ---- 告警通知渠道 ----
+	r.GET("/api/notify/channels", func(c *ctxT) (any, error) {
+		return map[string]any{"channels": listNotifyChannels()}, nil
+	})
+	r.Perm("platform:settings").POST("/api/notify/channels", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		return saveNotifyChannel(body, makeID("notify"))
+	})
+	r.Perm("platform:settings").PUT("/api/notify/channels/:id", func(c *ctxT) (any, error) {
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		return saveNotifyChannel(body, c.Params["id"])
+	})
+	r.Perm("platform:settings").DELETE("/api/notify/channels/:id", func(c *ctxT) (any, error) {
+		if !removeNotifyChannel(c.Params["id"]) {
+			return nil, badRequest("通知渠道不存在")
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	r.Perm("platform:settings").POST("/api/notify/channels/:id/test", func(c *ctxT) (any, error) {
+		notifyMu.Lock()
+		var target *notifyChannel
+		for i := range notifyChannels {
+			if notifyChannels[i].ID == c.Params["id"] {
+				target = &notifyChannels[i]
+				break
+			}
+		}
+		notifyMu.Unlock()
+		if target == nil {
+			return nil, badRequest("通知渠道不存在")
+		}
+		err := sendWebhook(*target, "观星运维平台测试通知", "这是一条来自观星运维平台的测试消息", "info")
+		if err != nil {
+			return nil, badRequest("推送失败：" + err.Error())
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	r.Perm("platform:audit-read").GET("/api/audit/export", func(c *ctxT) (any, error) {
 		limit := 1000
 		if v := c.Request.URL.Query().Get("limit"); v != "" {
 			limit = int(boundFloat(parseFloat(v), 1, 5000, 1000))

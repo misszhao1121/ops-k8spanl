@@ -82,6 +82,31 @@ func (a *Auth) Logout(token string) {
 	a.mu.Unlock()
 }
 
+// PurgeExpired 清理所有已过期会话，返回清理数量。
+//
+// 惰性清理（SessionOf 内删除）只在会话被再次访问时生效，
+// 长期无人访问时 map 会持续增长，因此需要后台定时清理。
+func (a *Auth) PurgeExpired() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now().UnixMilli()
+	n := 0
+	for token, s := range a.sessions {
+		if s.Expires > 0 && s.Expires < now {
+			delete(a.sessions, token)
+			n++
+		}
+	}
+	return n
+}
+
+// SessionCount 返回当前会话数（用于健康检查与监控）。
+func (a *Auth) SessionCount() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return len(a.sessions)
+}
+
 // SessionOf 解析会话。
 func (a *Auth) SessionOf(token string) (Session, bool) {
 	a.mu.RLock()

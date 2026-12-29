@@ -10,7 +10,7 @@ import (
 // registerMissingRoutes 补齐前端依赖但此前遗漏的路由。
 func registerMissingRoutes(r *httpapiRouter) {
 	// ---- RBAC 用户编辑 / 重置密码 ----
-	r.PATCH("/api/rbac/users/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:users").PATCH("/api/rbac/users/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -59,7 +59,7 @@ func registerMissingRoutes(r *httpapiRouter) {
 	})
 
 	// ---- RBAC 角色编辑 ----
-	r.PATCH("/api/rbac/roles/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:roles").PATCH("/api/rbac/roles/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -103,7 +103,7 @@ func registerMissingRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 采集源编辑 ----
-	r.PATCH("/api/collect/sources/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").PATCH("/api/collect/sources/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -149,7 +149,7 @@ func registerMissingRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 采集源测试 ----
-	r.POST("/api/collect/sources/:id/test", func(c *ctxT) (any, error) {
+	r.Perm("platform:collect-write").POST("/api/collect/sources/:id/test", func(c *ctxT) (any, error) {
 		src := collectStore.FindSource(c.Params["id"])
 		if src == nil {
 			return nil, notFound("采集源不存在")
@@ -186,7 +186,7 @@ func registerMissingRoutes(r *httpapiRouter) {
 	})
 
 	// ---- 服务器 SSH 探测 ----
-	r.POST("/api/servers/:id/probe", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/servers/:id/probe", func(c *ctxT) (any, error) {
 		d.Lock()
 		var target map[string]any
 		for _, s := range d.Servers {

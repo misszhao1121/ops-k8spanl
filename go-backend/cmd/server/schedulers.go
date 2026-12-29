@@ -1,0 +1,221 @@
+// 后台调度器：把运维闭环的关键动作自动化。
+//
+// 覆盖三项 Node 版已有但 Go 版缺失的自动化：
+//  1. HTTP 监控自动拨测（Node server.js:1118，MONITOR_ENABLED=1 时每 30 秒扫描到期监控）
+//  2. 告警规则定时兜底评估（Node 在指标更新时评估，这里额外做周期兜底，防止漏评估）
+//  3. 定时自动备份（Node 版无此能力，属于本次增强）
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/guanxing/ops/internal/store"
+)
+
+// startSchedulers 启动全部后台调度器。
+func startSchedulers() {
+	startMonitorScheduler()
+	startRuleEvaluationScheduler()
+	startBackupScheduler()
+}
+
+// startMonitorScheduler 监控自动拨测调度器。
+//
+// 行为与 Node 版一致：每 30 秒扫描一次，对 enabled 且到期的监控执行 HTTP 拨测。
+// 拨测结果更新监控状态，失败时自动生成告警（由 checkMonitor 完成）。
+func startMonitorScheduler() {
+	if !cfg.MonitorOn {
+		return
+	}
+	go func() {
+		// 启动后延迟 5 秒再开始，避免与启动流程争抢数据库
+		time.Sleep(5 * time.Second)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			runDueMonitors()
+		}
+	}()
+	logPlatform("system", "监控自动拨测调度器已启动（每 30 秒扫描）")
+}
+
+// runDueMonitors 对到期的监控执行拨测。
+func runDueMonitors() {
+	d.Lock()
+	monitors := toMaps(d.Monitors)
+	d.Unlock()
+
+	now := time.Now()
+	for _, m := range monitors {
+		if enabled, ok := m["enabled"].(bool); ok && !enabled {
+			continue
+		}
+		interval := intOf(m["interval"])
+		if interval <= 0 {
+			interval = 60
+		}
+		// 到期判断：从未检查过，或距上次检查已超过 interval 秒
+		last := trim(m["lastChecked"], 60)
+		if last != "" {
+			t, err := time.Parse(time.RFC3339, last)
+			if err == nil && now.Sub(t) < time.Duration(interval)*time.Second {
+				continue
+			}
+		}
+		row := store.Row{}
+		for k, v := range m {
+			row[k] = v
+		}
+		checkMonitor(row)
+	}
+}
+
+// startRuleEvaluationScheduler 告警规则定时兜底评估。
+//
+// 正常情况下规则在指标写入时评估（Agent 上报 / 主机采集），
+// 这里每 5 分钟兜底扫描一次，确保不漏评估。
+func startRuleEvaluationScheduler() {
+	go func() {
+		time.Sleep(30 * time.Second)
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			evaluateAllMetrics()
+		}
+	}()
+	logPlatform("system", "告警规则评估调度器已启动（每 5 分钟兜底）")
+}
+
+// startBackupScheduler 定时自动备份调度器。
+//
+// 备份频率由配置项 BACKUP_INTERVAL_HOURS 控制（默认 24 小时，0 表示关闭）。
+// 同时按 BACKUP_KEEP 保留最近若干份备份（默认 7 份），避免磁盘无限增长。
+func startBackupScheduler() {
+	intervalHours := intOf(cfg.GetOr("BACKUP_INTERVAL_HOURS", "24"))
+	if intervalHours <= 0 {
+		logPlatform("system", "定时备份已关闭（BACKUP_INTERVAL_HOURS=0）")
+		return
+	}
+	keep := intOf(cfg.GetOr("BACKUP_KEEP", "7"))
+	go func() {
+		// 启动后延迟 1 分钟，等数据库写入稳定
+		time.Sleep(time.Minute)
+		interval := time.Duration(intervalHours) * time.Hour
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			runAutoBackup(keep)
+		}
+	}()
+	logPlatform("system", fmt.Sprintf("定时备份调度器已启动（每 %d 小时，保留 %d 份）", intervalHours, keep))
+}
+
+// runAutoBackup 执行一次自动备份并清理过期备份。
+func runAutoBackup(keep int) {
+	res := createBackup(fmt.Sprintf("自动备份 %s", time.Now().Format("2006/01/02 15:04:05")))
+	if ok, _ := res["ok"].(bool); !ok {
+		logPlatform("backup", "自动备份失败："+fmt.Sprint(res["error"]))
+		return
+	}
+	logPlatform("backup", "自动备份完成："+fmt.Sprint(res["id"]))
+	pruneOldBackups(keep)
+}
+
+// pruneOldBackups 清理超出保留数量的旧备份文件与记录。
+func pruneOldBackups(keep int) {
+	if keep <= 0 {
+		return
+	}
+	d.Lock()
+	backups := make([]store.Row, len(d.Backups))
+	copy(backups, d.Backups)
+	d.Unlock()
+
+	if len(backups) <= keep {
+		return
+	}
+	backupDir := filepath.Join(cfg.DataDir, "backups")
+	removed := 0
+	for i := keep; i < len(backups); i++ {
+		id := trim(backups[i]["id"], 80)
+		if id == "" {
+			continue
+		}
+		_ = os.Remove(filepath.Join(backupDir, id+".json"))
+		removed++
+	}
+	if removed == 0 {
+		return
+	}
+	// 保留最近的 keep 条记录
+	d.Lock()
+	d.Backups = d.Backups[:keep]
+	d.Unlock()
+	d.Persist()
+	logPlatform("backup", fmt.Sprintf("清理过期备份 %d 份", removed))
+}
+
+// healthDetail 汇总健康检查的附加信息。
+//
+// 面向外部探针与运维巡检：数据库可用性、磁盘余量、采集与监控状态。
+func healthDetail() map[string]any {
+	out := map[string]any{
+		"uptimeSeconds": int(time.Since(startedAt).Seconds()),
+		"version":       buildVersion,
+	}
+	// 数据库可用性：尝试读一次
+	if d != nil {
+		d.Lock()
+		servers := len(d.Servers)
+		alerts := len(d.Alerts)
+		d.Unlock()
+		out["database"] = map[string]any{
+			"ok": true, "servers": servers, "alerts": alerts,
+		}
+	}
+	// 磁盘余量
+	if free, total, err := diskUsage(cfg.DataDir); err == nil && total > 0 {
+		used := total - free
+		out["disk"] = map[string]any{
+			"freeBytes":   free,
+			"usedBytes":   used,
+			"totalBytes":  total,
+			"usedPercent": round1(float64(used) / float64(total) * 100),
+		}
+	}
+	// 采集状态
+	if last := lastHostCollectResult(); last != nil {
+		out["collect"] = last
+	}
+	// 会话数
+	if auth != nil {
+		out["sessions"] = auth.SessionCount()
+	}
+	out["monitorEnabled"] = cfg.MonitorOn
+	out["k8sMutations"] = cfg.Get("K8S_ALLOW_MUTATIONS") != "0"
+	return out
+}
+
+// buildVersion 标记当前构建版本（便于外部巡检识别版本）。
+const buildVersion = "go-2026.12"
+
+// lastHostCollectResult 返回最近一次主机采集结果摘要。
+func lastHostCollectResult() map[string]any {
+	res := LastHostCollectResult()
+	if res == nil {
+		return nil
+	}
+	out := map[string]any{
+		"probed":  res.Probed,
+		"updated": res.Updated,
+		"failed":  res.Failed,
+		"at":      res.At,
+	}
+	if len(res.Errors) > 0 {
+		out["errors"] = res.Errors
+	}
+	return out
+}

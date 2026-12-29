@@ -118,6 +118,13 @@ func main() {
 	// 必须在 d 与 collectStore 初始化之后启动；内部先跑一轮让页面立即有数据。
 	startCollectScheduler()
 
+	// 过期会话定期清理（避免长时间无人访问时 sessions map 持续增长）
+	startSessionJanitor()
+
+	// 后台调度器：监控自动拨测、告警规则兜底评估、定时自动备份
+	loadNotifyChannels()
+	startSchedulers()
+
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	log.Printf("观星 Intelligent Ops [Go 版]")
 	log.Printf("地址: http://%s", addr)
@@ -215,7 +222,9 @@ func verifyUser(username, password string) *httpapi.User {
 // lookupUser 按 ID 查询用户（供会话恢复身份用）。
 func lookupUser(userID string) *httpapi.User {
 	u := rbacStore.FindUser(userID)
-	if u == nil {
+	// 被禁用或已删除的用户，其既有会话必须立即失效，
+	// 否则账号停用后旧会话在有效期内仍可继续访问。
+	if u == nil || !u.Enabled {
 		return nil
 	}
 	return &httpapi.User{
@@ -237,11 +246,10 @@ func makeID(prefix string) string {
 func registerRoutes(r *httpapi.Router) {
 	// ---- 健康与登录 ----
 	r.GET("/api/health", func(c *httpapi.Ctx) (any, error) {
-		return map[string]any{
-			"ok":            true,
-			"time":          db.NowISO(),
-			"uptimeSeconds": int(time.Since(startedAt).Seconds()),
-		}, nil
+		out := healthDetail()
+		out["ok"] = true
+		out["time"] = db.NowISO()
+		return out, nil
 	})
 	r.GET("/api/session", func(c *httpapi.Ctx) (any, error) {
 		u := auth.CurrentUser(c.Request)
@@ -258,10 +266,27 @@ func registerRoutes(r *httpapi.Router) {
 		}
 		username := strings.ToLower(httpapi.Trim(body["username"], 60))
 		password := httpapi.Trim(body["password"], 200)
+		ip := clientIP(c.Request)
 		token, user, err := auth.Login(username, password)
 		if err != nil {
+			// 密码错误才施加惩罚，正确密码始终放行（避免暴力破解变成拒绝服务）
+			delay := loginGuard.DelayFor(username, ip)
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			banned, until := loginGuard.Fail(username, ip)
+			msg := "用户名或密码错误"
+			if banned {
+				msg = "登录失败次数过多，来源地址已临时封禁 " + itoa(int(time.Until(until).Seconds())+1) + " 秒"
+			}
+			recordSecurityAudit(c.Request, "登录失败", "auth", msg, username, "failure")
+			if banned {
+				return nil, httpapi.Errf(429, msg)
+			}
 			return nil, err
 		}
+		loginGuard.Success(username, ip)
+		recordSecurityAudit(c.Request, "登录成功", "auth", "用户登录成功", username, "success")
 		if token != "" {
 			httpapi.SetSessionCookie(c.Writer, token, cfg.Get("COOKIE_SECURE") == "1", int(auth.SessionTTL.Seconds()))
 		}
@@ -275,6 +300,8 @@ func registerRoutes(r *httpapi.Router) {
 
 	// ---- 以下接口需要登录 ----
 	r.Use(requireAuth)
+	// ---- 以下接口按路由声明的权限点校验 RBAC ----
+	r.Use(requirePermission)
 
 	r.GET("/api/state", func(c *httpapi.Ctx) (any, error) {
 		return publicState(), nil
@@ -284,7 +311,7 @@ func registerRoutes(r *httpapi.Router) {
 	})
 
 	// ---- 告警规则（写操作，用于验证双版本共享数据库）----
-	r.POST("/api/rules", func(c *httpapi.Ctx) (any, error) {
+	r.Perm("platform:rules-write").POST("/api/rules", func(c *httpapi.Ctx) (any, error) {
 		body, err := httpapi.ReadJSON(c.Request)
 		if err != nil {
 			return nil, httpapi.Errf(400, "JSON 格式错误")
@@ -313,7 +340,7 @@ func registerRoutes(r *httpapi.Router) {
 		d.Persist()
 		return rec, nil
 	})
-	r.DELETE("/api/rules/:id", func(c *httpapi.Ctx) (any, error) {
+	r.Perm("platform:rules-write").DELETE("/api/rules/:id", func(c *httpapi.Ctx) (any, error) {
 		id := c.Params["id"]
 		d.Lock()
 		out := d.Rules[:0]
@@ -348,8 +375,25 @@ func requireAuth(h httpapi.Handler) httpapi.Handler {
 		if !auth.Authorized(c.Request) {
 			return nil, httpapi.Errf(401, "未登录，请先登录管理后台")
 		}
+		// 会话有效但用户已被禁用或删除时，视为未登录。
+		// 内置管理员会话（s.Admin）没有 RBAC 记录，属于合法身份。
+		if !auth.Demo {
+			if u, _ := currentUser(c.Request); u == nil && !isBuiltinAdminSession(c.Request) {
+				auth.Logout(httpapi.Cookie(c.Request, "gx_session"))
+				return nil, httpapi.Errf(401, "账号已被禁用或已删除，请重新登录")
+			}
+		}
 		return h(c)
 	}
+}
+
+// isBuiltinAdminSession 判断当前会话是否属于内置管理员。
+func isBuiltinAdminSession(req *http.Request) bool {
+	if auth == nil {
+		return false
+	}
+	s, ok := auth.SessionOf(httpapi.Cookie(req, "gx_session"))
+	return ok && s.Admin
 }
 
 // publicState 组装 /api/state 响应（字段名与 Node 版一致）。

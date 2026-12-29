@@ -27,7 +27,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 新增连接
-	r.POST("/api/database/connections", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/database/connections", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -45,7 +45,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 更新连接
-	r.PUT("/api/database/connections/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").PUT("/api/database/connections/:id", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -59,7 +59,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 删除连接
-	r.DELETE("/api/database/connections/:id", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").DELETE("/api/database/connections/:id", func(c *ctxT) (any, error) {
 		if !dbConnStore.Remove(c.Params["id"]) {
 			return nil, notFound("数据库连接不存在")
 		}
@@ -82,7 +82,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 	})
 
 	// 执行 SQL（查询或写操作）
-	r.POST("/api/database/connections/:id/query", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/query", func(c *ctxT) (any, error) {
 		conn := dbConnStore.Find(c.Params["id"])
 		if conn == nil {
 			return nil, notFound("数据库连接不存在")

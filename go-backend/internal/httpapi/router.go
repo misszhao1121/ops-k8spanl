@@ -16,6 +16,8 @@ type Ctx struct {
 	Params  map[string]string
 	User    *User
 	Session string
+	// Perm 是当前接口要求的权限点（空表示仅需登录）。
+	Perm string
 }
 
 // User 表示登录用户。
@@ -47,6 +49,9 @@ type route struct {
 	parts   []string
 	handler Handler
 	mw      []Middleware
+	// perm 该接口所需的权限点（空表示只要求登录）。
+	// 由 Perm() 注册时填写，最终在鉴权中间件中校验。
+	perm string
 }
 
 // NewRouter 创建路由。
@@ -71,6 +76,39 @@ func (r *Router) POST(path string, h Handler)   { r.Handle(http.MethodPost, path
 func (r *Router) PATCH(path string, h Handler)  { r.Handle(http.MethodPatch, path, h) }
 func (r *Router) PUT(path string, h Handler)    { r.Handle(http.MethodPut, path, h) }
 func (r *Router) DELETE(path string, h Handler) { r.Handle(http.MethodDelete, path, h) }
+
+// Perm 注册一个需要指定权限点的接口。
+//
+// 用法：r.Perm("platform:servers-write").POST("/api/servers", handler)
+// 权限点在鉴权阶段校验，用户缺少权限时返回 403。
+func (r *Router) Perm(permission string) *PermRouter {
+	return &PermRouter{r: r, perm: permission}
+}
+
+// PermRouter 是带权限点的路由注册器。
+type PermRouter struct {
+	r    *Router
+	perm string
+}
+
+// GET/POST/PATCH/PUT/DELETE 注册带权限点的接口。
+func (p *PermRouter) GET(path string, h Handler)   { p.r.handlePerm(http.MethodGet, path, p.perm, h) }
+func (p *PermRouter) POST(path string, h Handler)  { p.r.handlePerm(http.MethodPost, path, p.perm, h) }
+func (p *PermRouter) PATCH(path string, h Handler) { p.r.handlePerm(http.MethodPatch, path, p.perm, h) }
+func (p *PermRouter) PUT(path string, h Handler)   { p.r.handlePerm(http.MethodPut, path, p.perm, h) }
+func (p *PermRouter) DELETE(path string, h Handler) {
+	p.r.handlePerm(http.MethodDelete, path, p.perm, h)
+}
+
+func (r *Router) handlePerm(method, path, perm string, h Handler) {
+	r.routes = append(r.routes, route{
+		method:  strings.ToUpper(method),
+		parts:   splitPath(path),
+		handler: h,
+		mw:      append([]Middleware(nil), r.mw...),
+		perm:    perm,
+	})
+}
 
 func splitPath(p string) []string {
 	p = strings.Trim(p, "/")
@@ -111,6 +149,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			h = rt.mw[i](h)
 		}
 		c := &Ctx{Writer: w, Request: req, Params: params}
+		c.Perm = rt.perm
 		out, err := h(c)
 		if err != nil {
 			Fail(w, errStatus(err), err.Error())

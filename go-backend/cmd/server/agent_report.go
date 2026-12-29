@@ -177,6 +177,10 @@ func updateAgentReport(payload map[string]any) (map[string]any, error) {
 	}
 	d.Metrics["fleet"] = fleet
 
+	// 告警规则自动评估（指标更新后触发，对齐 Node 版 updateReport → evaluateMetrics）
+	// 注意：此处持有 d.Lock()，必须走异步入口，否则评估函数内部加锁会死锁。
+	evaluateMetricsAsync(target)
+
 	// 更新已保存的 Agent 记录（lastSeenAt）
 	agents, pending := readAgentStore()
 	for _, a := range agents {

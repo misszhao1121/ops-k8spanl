@@ -23,6 +23,7 @@ import (
 
 	"github.com/guanxing/ops/internal/collector"
 	"github.com/guanxing/ops/internal/db"
+	"github.com/guanxing/ops/internal/store"
 )
 
 // dbNowISO 返回与 Node 版一致的 ISO 时间串。
@@ -532,7 +533,23 @@ func runHostCollection() *HostCollectResult {
 	if res.Updated > 0 {
 		evaluateFleetMetrics(d, at)
 	}
+	// 采集到的主机快照，用于锁外做规则评估
+	updatedServers := make([]store.Row, 0, len(outcomes))
+	for _, o := range outcomes {
+		if o.ok {
+			row := store.Row{}
+			for k, v := range o.srv {
+				row[k] = v
+			}
+			updatedServers = append(updatedServers, row)
+		}
+	}
 	d.Unlock()
+
+	// 告警规则自动评估：必须在解锁后执行，评估函数内部会加锁
+	for _, s := range updatedServers {
+		evaluateMetrics(s)
+	}
 
 	if res.Updated > 0 {
 		d.Persist()

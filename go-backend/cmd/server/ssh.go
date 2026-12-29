@@ -128,7 +128,7 @@ func registerSSHRoutes(r *httpapiRouter) {
 		return map[string]any{"serverId": serverID, "dir": dir, "entries": entries}, nil
 	})
 
-	r.POST("/api/ssh/mkdir", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/ssh/mkdir", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -145,7 +145,7 @@ func registerSSHRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	r.POST("/api/ssh/exec", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/ssh/exec", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -170,7 +170,7 @@ func registerSSHRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true, "result": res}, nil
 	})
 
-	r.POST("/api/ssh/download", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/ssh/download", func(c *ctxT) (any, error) {
 		body, err := readJSON(c.Request)
 		if err != nil {
 			return nil, badRequest("JSON 格式错误")
@@ -211,7 +211,7 @@ func registerSSHRoutes(r *httpapiRouter) {
 		return nil, nil
 	})
 
-	r.POST("/api/ssh/upload", func(c *ctxT) (any, error) {
+	r.Perm("platform:servers-write").POST("/api/ssh/upload", func(c *ctxT) (any, error) {
 		// 前端以 multipart FormData 上传（serverId / dir / file），
 		// 与 Node 版 /api/ssh/upload 协议一致：先落临时文件，再 scp 到远端。
 		serverID, localPath, remotePath, err := parseUploadMultipart(c)
