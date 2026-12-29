@@ -42,6 +42,8 @@ const (
 	permClusterRead    = "cluster:read"
 	permAuditRead      = "platform:audit-read"
 	permChangeApprove  = "platform:change-approve"
+	// permChangeApproveSelf 允许审批自己提交的变更计划（默认禁止自审）。
+	permChangeApproveSelf = "platform:change-approve-self"
 )
 
 // 限流参数。
@@ -291,6 +293,58 @@ func userHasPermission(u *httpapi.User, permission string) bool {
 			continue
 		}
 		if rbac.Can(ru, roles, permission, project) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasExplicitPermission 判断用户是否**显式**持有某权限点。
+//
+// 与 userHasPermission 的区别：'*' 通配不视为显式持有。
+// 用于自审豁免这类「必须明确授权」的判定——
+// 即使是拥有全部权限的管理员，默认也不应审批自己提交的变更。
+func hasExplicitPermission(u *httpapi.User, permission string) bool {
+	if permission == "" || u == nil {
+		return false
+	}
+	if cfg != nil && cfg.DemoMode {
+		return true
+	}
+	ru := rbacStore.FindUser(u.ID)
+	if ru == nil || !ru.Enabled {
+		return false
+	}
+	roles := rbacStore.ListRoles()
+	// 收集角色权限与项目授权中的权限点，逐个精确匹配
+	granted := map[string]bool{}
+	for _, rid := range ru.Roles {
+		for _, r := range roles {
+			if r.ID != rid {
+				continue
+			}
+			for _, p := range r.Permissions {
+				granted[p] = true
+			}
+		}
+	}
+	for _, g := range ru.ProjectGrants {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		if list, ok := gm["permissions"].([]any); ok {
+			for _, p := range list {
+				granted[fmt.Sprint(p)] = true
+			}
+		}
+	}
+	for p := range granted {
+		// 跳过通配：'*' 与 'platform:*' 不算显式持有具体权限点
+		if p == "*" || strings.HasSuffix(p, ":*") {
+			continue
+		}
+		if p == permission {
 			return true
 		}
 	}

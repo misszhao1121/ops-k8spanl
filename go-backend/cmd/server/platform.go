@@ -54,6 +54,47 @@ func normalizeProjectGrants(raw []any) []any {
 	return out
 }
 
+// planTransitionAllowed 判断变更计划的状态流转是否允许。
+//
+// 状态机：
+//
+//	pending --approve--> approved --execute--> executed --rollback--> rolled-back
+//	pending --reject--> rejected
+//
+// 任何不符合的流转都应被拒绝，防止跳过审批直接执行。
+func planTransitionAllowed(op, status string) bool {
+	switch op {
+	case "approve", "reject":
+		return status == "pending"
+	case "execute":
+		return status == "approved"
+	case "rollback":
+		return status == "executed"
+	}
+	return false
+}
+
+// planStatusLabel 把变更计划状态转成中文描述（用于错误提示）。
+func planStatusLabel(status string) string {
+	switch status {
+	case "pending":
+		return "待审批"
+	case "approved":
+		return "审批通过"
+	case "rejected":
+		return "已驳回"
+	case "executed":
+		return "已执行"
+	case "rolled-back":
+		return "已回滚"
+	case "failed":
+		return "执行失败"
+	case "":
+		return "处理"
+	}
+	return status
+}
+
 // registerPlatformRoutes 注册 RBAC / 审计 / 变更审批 / 诊断 / 采集 / SSH 状态路由。
 func registerPlatformRoutes(r *httpapiRouter) {
 	// ---- 平台诊断 ----
@@ -405,11 +446,33 @@ func registerPlatformRoutes(r *httpapiRouter) {
 			actor = u.Username
 		}
 		patch := map[string]any{}
+		// 统一状态机校验：只有合法流转才允许执行
+		if !planTransitionAllowed(op, plan.Status) {
+			switch op {
+			case "approve":
+				return nil, badRequest("该计划已" + planStatusLabel(plan.Status) + "，无法重复审批")
+			case "reject":
+				return nil, badRequest("该计划已" + planStatusLabel(plan.Status) + "，无法重复操作")
+			case "execute":
+				return nil, badRequest("仅已审批通过的计划可执行")
+			case "rollback":
+				return nil, badRequest("仅已执行的计划可回滚")
+			default:
+				return nil, badRequest("不支持的操作：" + op + "（支持 approve / reject / execute / rollback）")
+			}
+		}
 		switch op {
 		case "approve":
+			// 自审限制：提交人不能审批自己提交的变更。
+			// 仅显式持有 platform:change-approve-self 权限时可豁免，
+			// 通配权限（*）不豁免——否则拥有全部权限的管理员可自审。
+			if plan.CreatedBy == actor && !hasExplicitPermission(u, permChangeApproveSelf) {
+				return nil, httpapiErr(403, "不能审批自己提交的变更计划")
+			}
 			patch["status"] = "approved"
 			patch["approvedBy"] = actor
 			patch["approvedAt"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+			patch["reason"] = trim(body["reason"], 500)
 		case "reject":
 			patch["status"] = "rejected"
 			patch["rejectedBy"] = actor
@@ -418,14 +481,16 @@ func registerPlatformRoutes(r *httpapiRouter) {
 		case "execute":
 			patch["status"] = "executed"
 			patch["executedAt"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-		default:
-			return nil, badRequest("不支持的操作：" + op)
+		case "rollback":
+			patch["status"] = "rolled-back"
 		}
 		updated := auditStore.UpdatePlan(c.Params["id"], patch)
 		if updated == nil {
 			return nil, notFound("变更计划不存在")
 		}
 		logPlatform("audit", fmt.Sprintf("变更计划 %s：%s", updated.Title, op))
+		recordAuditSimple(c.Request, "变更计划 "+op, auditCatRBAC, updated.Title,
+			fmt.Sprintf("变更计划 %s 执行 %s", updated.Title, op))
 		return map[string]any{"ok": true, "plan": updated}, nil
 	})
 
