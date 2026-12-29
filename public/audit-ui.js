@@ -40,8 +40,9 @@ async function auditLogPage() {
   if (f.result) params.set('result', f.result);
   let data = { events: [], stats: null, riskyActions: {} };
   let error = '';
+  let denied = false;
   try { data = await audApi(`/audit/events?${params}`); AUD.state.events = data.events || []; AUD.state.stats = data.stats; }
-  catch (e) { error = e.message; AUD.state.events = []; }
+  catch (e) { error = e.message; AUD.state.events = []; denied = /没有权限/.test(e.message || ''); }
   const st = data.stats || { total: 0, byAction: {}, byResult: {} };
   const rows = AUD.state.events.map((e) => `<tr>
     <td class="name-col"><b>${h(e.actorName || e.actor)}</b><div class="k8s-sub">${h(e.ip || '—')}</div></td>
@@ -62,17 +63,17 @@ async function auditLogPage() {
       <select class="select" id="au-result"><option value="">全部结果</option><option value="success" ${f.result === 'success' ? 'selected' : ''}>成功</option><option value="failed" ${f.result === 'failed' ? 'selected' : ''}>失败</option></select>
       <button class="button small primary" data-action="au-filter">筛选</button>
     </div>
-    <div class="toolbar-right"><span class="k8s-meta">共 ${st.total} 条事件</span>
-      <button class="button" data-action="au-export">${I('download')} 导出 CSV</button></div></div>
-    ${error ? `<div class="mode-bar">${I('alert')} ${h(error)}</div>` : ''}
-    <div class="info-cards">
+    <div class="toolbar-right">${denied ? '' : `<span class="k8s-meta">共 ${st.total} 条事件</span>
+      <button class="button" data-action="au-export">${I('download')} 导出 CSV</button>`}</div></div>
+    ${error ? `<div class="mode-bar">${I('alert')} ${h(error)}${denied ? '（审计日志需要 platform:audit-read 权限，请联系管理员分配）' : ''}</div>` : ''}
+    ${denied ? '' : `<div class="info-cards">
       <div class="info-card"><div class="info-card-label">审计事件</div><div class="info-card-number">${st.total}</div><div class="info-card-foot">最多保留 5000 条</div></div>
       <div class="info-card"><div class="info-card-label">成功</div><div class="info-card-number">${(st.byResult || {}).success || 0}</div><div class="info-card-foot">操作完成</div></div>
       <div class="info-card"><div class="info-card-label">失败</div><div class="info-card-number">${(st.byResult || {}).failed || 0}</div><div class="info-card-foot">需要关注</div></div>
       <div class="info-card"><div class="info-card-label">操作人数</div><div class="info-card-number">${Object.keys(st.byActor || {}).length}</div><div class="info-card-foot">不同账号</div></div>
-    </div>
+    </div>`}
     <div class="panel table-shell" style="padding:0"><table class="data-table"><thead><tr><th>操作人</th><th>时间</th><th>动作</th><th>对象</th><th>结果</th><th>说明</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6"><div class="empty">暂无审计事件</div></td></tr>'}</tbody></table></div>`;
+      <tbody>${rows || `<tr><td colspan="6"><div class="empty">${denied ? '无权查看审计日志' : '暂无审计事件'}</div></td></tr>`}</tbody></table></div>`;
 }
 
 /* ============================ 变更计划 ============================ */
