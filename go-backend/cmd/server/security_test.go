@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guanxing/ops/internal/config"
 )
 
 // 权限校验中间件测试：验证缺少权限点时返回 403，拥有权限时放行。
@@ -147,15 +150,71 @@ func TestLoginLimiterSuccessResets(t *testing.T) {
 }
 
 // TestClientIPFromForwardedFor 验证取来源 IP 的逻辑。
+//
+// 关键安全点：默认不采信 X-Forwarded-For（客户端可伪造），
+// 只有 TRUST_PROXY=1 时才采信，且必须是合法 IP。
 func TestClientIPFromForwardedFor(t *testing.T) {
+	orig := cfg
+	defer func() { cfg = orig }()
+
+	// 默认（无可信代理）：伪造 XFF 无效，一律用 RemoteAddr
+	cfg = &config.Config{}
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	req.RemoteAddr = "192.168.1.5:1234"
-	if got := clientIP(req); got != "192.168.1.5" {
-		t.Errorf("应从 RemoteAddr 取 IP，实际 %q", got)
-	}
 	req.Header.Set("X-Forwarded-For", "10.1.1.1, 10.2.2.2")
+	if got := clientIP(req); got != "192.168.1.5" {
+		t.Errorf("无可信代理时不应采信 XFF，实际 %q", got)
+	}
+
+	// 可信代理模式：采信 XFF 首段
+	cfg = &config.Config{TrustProxy: true}
 	if got := clientIP(req); got != "10.1.1.1" {
-		t.Errorf("应取 XFF 首段，实际 %q", got)
+		t.Errorf("可信代理模式应采信 XFF 首段，实际 %q", got)
+	}
+
+	// 可信代理模式：X-Real-IP 优先
+	req2 := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	req2.RemoteAddr = "192.168.1.5:1234"
+	req2.Header.Set("X-Real-IP", "10.9.9.9")
+	req2.Header.Set("X-Forwarded-For", "10.1.1.1")
+	if got := clientIP(req2); got != "10.9.9.9" {
+		t.Errorf("X-Real-IP 应优先，实际 %q", got)
+	}
+
+	// 可信代理模式：非法 IP 头应回落到 RemoteAddr
+	req3 := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	req3.RemoteAddr = "192.168.1.5:1234"
+	req3.Header.Set("X-Forwarded-For", "not-an-ip")
+	if got := clientIP(req3); got != "192.168.1.5" {
+		t.Errorf("非法 XFF 应回落到 RemoteAddr，实际 %q", got)
+	}
+}
+
+// TestClientIPSpoofCannotBypassLimit 验证伪造 XFF 无法绕过 IP 封禁。
+func TestClientIPSpoofCannotBypassLimit(t *testing.T) {
+	orig := cfg
+	defer func() { cfg = orig }()
+	cfg = &config.Config{} // 无可信代理
+
+	l := &loginLimiter{
+		failures:   map[string][]time.Time{},
+		ipFailures: map[string][]time.Time{},
+		ipLocked:   map[string]time.Time{},
+	}
+	// 攻击者每次伪造不同的 XFF，但来源 IP 始终是 RemoteAddr
+	for i := 0; i < loginIPMax; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/login", nil)
+		req.RemoteAddr = "203.0.113.9:5000"
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("10.0.0.%d", i))
+		ip := clientIP(req)
+		if ip != "203.0.113.9" {
+			t.Fatalf("伪造 XFF 不应改变来源 IP，实际 %q", ip)
+		}
+		l.Fail("admin", ip)
+	}
+	// 来源 IP 未被伪造稀释，应正常达到封禁阈值
+	if banned, _ := l.IPBanned("203.0.113.9"); !banned {
+		t.Fatal("伪造 XFF 不应影响限流判定，来源 IP 仍应被封禁")
 	}
 }
 

@@ -22,7 +22,12 @@ type Config struct {
 	K8SMutations    bool
 	PrivateMonitors bool
 	LLMMasterKey    string
-	Env             map[string]string
+	// TrustProxy 表示前置存在可信反向代理。
+	//
+	// 仅当为 true 时才采信 X-Forwarded-For / X-Real-IP 头，
+	// 否则一律使用 TCP 连接的来源地址，避免客户端伪造头绕过限流。
+	TrustProxy bool
+	Env        map[string]string
 }
 
 // Load 读取 .env 并合并环境变量。
@@ -67,6 +72,7 @@ func Load(dir string) (*Config, error) {
 		K8SMutations:    env["K8S_ALLOW_MUTATIONS"] != "0",
 		PrivateMonitors: env["ALLOW_PRIVATE_MONITORS"] == "1",
 		LLMMasterKey:    env["LLM_MASTER_KEY"],
+		TrustProxy:      env["TRUST_PROXY"] == "1",
 		Env:             env,
 	}
 	if !filepath.IsAbs(c.DataDir) {

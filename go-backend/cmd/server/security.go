@@ -193,18 +193,38 @@ func (l *loginLimiter) Success(username, ip string) {
 	delete(l.ipLocked, ik)
 }
 
-// clientIP 取请求来源 IP（优先 X-Forwarded-For 首段，仅在反代可信时使用）。
+// clientIP 取请求来源 IP。
+//
+// 安全要点：X-Forwarded-For / X-Real-IP 是客户端可控的头，
+// 无条件采信会让攻击者伪造该头彻底绕过登录限流与 IP 封禁。
+// 因此只有配置了 TRUST_PROXY=1（确认前置有可信反向代理）时才采信，
+// 且必须是合法 IP 地址；否则一律使用 TCP 连接的来源地址。
 func clientIP(req *http.Request) string {
-	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i > 0 {
-			return strings.TrimSpace(xff[:i])
+	remote := req.RemoteAddr
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		remote = host
+	}
+	if cfg == nil || !cfg.TrustProxy {
+		return remote
+	}
+	// X-Real-IP 优先（单值，由反代覆盖而非追加）
+	if xr := strings.TrimSpace(req.Header.Get("X-Real-IP")); xr != "" {
+		if net.ParseIP(xr) != nil {
+			return xr
 		}
-		return strings.TrimSpace(xff)
 	}
-	if host, _, err := net.SplitHostPort(req.RemoteAddr); err == nil {
-		return host
+	// X-Forwarded-For：取最左侧（最接近客户端）的一段
+	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
+		first := xff
+		if i := strings.IndexByte(xff, ','); i > 0 {
+			first = xff[:i]
+		}
+		first = strings.TrimSpace(first)
+		if net.ParseIP(first) != nil {
+			return first
+		}
 	}
-	return req.RemoteAddr
+	return remote
 }
 
 // currentUser 返回当前请求的登录用户（含 RBAC 角色信息）。
