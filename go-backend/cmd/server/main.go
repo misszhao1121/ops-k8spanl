@@ -22,6 +22,7 @@ import (
 
 	"github.com/guanxing/ops/internal/config"
 	"github.com/guanxing/ops/internal/db"
+	"github.com/guanxing/ops/internal/dbconn"
 	"github.com/guanxing/ops/internal/httpapi"
 	"github.com/guanxing/ops/internal/llm"
 	"github.com/guanxing/ops/internal/rbac"
@@ -173,6 +174,8 @@ func main() {
 	go func() {
 		sig := <-sigCh
 		log.Printf("[服务] 收到信号 %v，开始优雅退出", sig)
+		// 回滚所有未结束的数据库事务，释放持有的数据库连接
+		dbconn.RollbackAll()
 		// 停止接收新连接
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

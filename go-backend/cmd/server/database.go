@@ -55,6 +55,8 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		if err != nil {
 			return nil, notFound(err.Error())
 		}
+		// 配置变更后旧连接上的事务不再可靠，直接中止
+		dbconn.Abort(updated.ID)
 		logPlatform("database", "修改数据库连接 "+updated.Name)
 		recordAuditSimple(c.Request, "修改数据库连接", auditCatSQL, c.Params["id"], "修改数据库连接 "+c.Params["id"])
 		return map[string]any{"ok": true, "connection": updated.Public()}, nil
@@ -62,6 +64,7 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 
 	// 删除连接
 	r.Perm("platform:servers-write").DELETE("/api/database/connections/:id", func(c *ctxT) (any, error) {
+		dbconn.Abort(c.Params["id"])
 		if !dbConnStore.Remove(c.Params["id"]) {
 			return nil, notFound("数据库连接不存在")
 		}
@@ -98,7 +101,13 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		if sqlText == "" {
 			return nil, badRequest("SQL 语句不能为空")
 		}
-		res, err := dbconn.Query(conn, sqlText)
+		// 工作台关闭自动提交时，语句在当前事务会话中执行（最后统一提交/回滚）
+		var res *dbconn.QueryResult
+		if dbconn.Has(conn.ID) {
+			res, err = dbconn.Get(conn.ID).Query(sqlText)
+		} else {
+			res, err = dbconn.Query(conn, sqlText)
+		}
 		if err != nil {
 			auditSQL(c.Request, conn.Name, sqlText, 0, dbconn.IsMutation(sqlText), true)
 			return map[string]any{"ok": false, "error": err.Error()}, nil
@@ -110,6 +119,47 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		// 审计：所有 SQL 执行都留痕（写操作影响数据面，读操作影响分析面）
 		auditSQL(c.Request, conn.Name, sqlText, res.RowCount, res.IsMutation, false)
 		return map[string]any{"ok": true, "result": res}, nil
+	})
+
+	// 事务控制：工作台关闭「自动提交」时使用
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/tx/begin", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		if _, err := dbconn.Begin(conn); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "开启事务", auditCatSQL, conn.ID, "数据库事务 BEGIN："+conn.Name)
+		return map[string]any{"ok": true}, nil
+	})
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/tx/commit", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		t := dbconn.Get(conn.ID)
+		if t == nil {
+			return map[string]any{"ok": false, "error": "没有进行中的事务"}, nil
+		}
+		if err := t.Commit(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "提交事务", auditCatSQL, conn.ID, "数据库事务 COMMIT："+conn.Name)
+		return map[string]any{"ok": true}, nil
+	})
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/tx/rollback", func(c *ctxT) (any, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return nil, notFound("数据库连接不存在")
+		}
+		t := dbconn.Get(conn.ID)
+		if t == nil {
+			return map[string]any{"ok": false, "error": "没有进行中的事务"}, nil
+		}
+		_ = t.Rollback()
+		recordAuditSimple(c.Request, "回滚事务", auditCatSQL, conn.ID, "数据库事务 ROLLBACK："+conn.Name)
+		return map[string]any{"ok": true}, nil
 	})
 
 	// 元数据浏览（databases / tables / columns / indexes）

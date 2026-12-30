@@ -43,14 +43,30 @@ type QueryResult struct {
 	RowsAffected int64    `json:"rowsAffected,omitempty"`
 }
 
-// Query 执行一条 SQL（查询或写操作统一入口）。
-func Query(conn *Conn, statement string) (*QueryResult, error) {
+// sqlRunner 抽象 *sql.DB 与 *sql.Tx 的公共执行能力，
+// 使同一条语句既能在自动提交的短连接上执行，也能在显式事务中执行。
+type sqlRunner interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// validateStatement 校验语句非空且长度在限制内。
+func validateStatement(statement string) (string, error) {
 	statement = strings.TrimSpace(statement)
 	if statement == "" {
-		return nil, fmt.Errorf("SQL 语句不能为空")
+		return "", fmt.Errorf("SQL 语句不能为空")
 	}
 	if len(statement) > MaxSQLLen {
-		return nil, fmt.Errorf("SQL 语句过长（上限 %d 字符）", MaxSQLLen)
+		return "", fmt.Errorf("SQL 语句过长（上限 %d 字符）", MaxSQLLen)
+	}
+	return statement, nil
+}
+
+// Query 执行一条 SQL（查询或写操作统一入口）。
+func Query(conn *Conn, statement string) (*QueryResult, error) {
+	statement, err := validateStatement(statement)
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := conn.Open()
@@ -62,12 +78,16 @@ func Query(conn *Conn, statement string) (*QueryResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), QueryTimeout)
 	defer cancel()
 
-	start := time.Now()
+	return runStatement(ctx, db, statement, time.Now())
+}
+
+// runStatement 在给定执行器（*sql.DB 或 *sql.Tx）上运行单条语句。
+func runStatement(ctx context.Context, ex sqlRunner, statement string, start time.Time) (*QueryResult, error) {
 	res := &QueryResult{Columns: []Column{}, Rows: [][]any{}, Statement: statement,
 		IsMutation: isMutation(statement)}
 
 	if res.IsMutation {
-		r, err := db.ExecContext(ctx, statement)
+		r, err := ex.ExecContext(ctx, statement)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +98,7 @@ func Query(conn *Conn, statement string) (*QueryResult, error) {
 		return res, nil
 	}
 
-	rows, err := db.QueryContext(ctx, statement)
+	rows, err := ex.QueryContext(ctx, statement)
 	if err != nil {
 		return nil, err
 	}
