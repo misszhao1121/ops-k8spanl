@@ -162,6 +162,253 @@ func registerDatabaseRoutes(r *httpapiRouter) {
 		return map[string]any{"ok": true}, nil
 	})
 
+	// ===== 表格管理：分页数据 / 行增删改 / 字段与索引 DDL / 统计 / DDL =====
+	// 所有写操作都绑定权限点并记录审计。
+	tableScope := func(c *ctxT) (string, string, *dbconn.Conn, error) {
+		conn := dbConnStore.Find(c.Params["id"])
+		if conn == nil {
+			return "", "", nil, notFound("数据库连接不存在")
+		}
+		return trim(c.Request.URL.Query().Get("schema"), 200), trim(c.Request.URL.Query().Get("table"), 200), conn, nil
+	}
+
+	// 表数据（分页）
+	r.Perm(permServersWrite).GET("/api/database/connections/:id/table/data", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		page := intOfField(c.Request.URL.Query().Get("page"), 1)
+		size := intOfField(c.Request.URL.Query().Get("size"), 50)
+		where := trim(c.Request.URL.Query().Get("where"), 2000)
+		out, err := dbconn.TableData(conn, schema, table, where, page, size)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"ok": true, "data": out}, nil
+	})
+
+	// 表结构（字段详情 + 主键）
+	r.Perm(permServersWrite).GET("/api/database/connections/:id/table/columns", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		out, err := dbconn.TableColumns(conn, schema, table)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"ok": true, "data": out}, nil
+	})
+
+	// 表统计
+	r.Perm(permServersWrite).GET("/api/database/connections/:id/table/stats", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		out, err := dbconn.TableStats(conn, schema, table)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"ok": true, "data": out}, nil
+	})
+
+	// 表 DDL
+	r.Perm(permServersWrite).GET("/api/database/connections/:id/table/ddl", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		ddl, err := dbconn.TableDDL(conn, schema, table)
+		if err != nil {
+			return nil, httpapiErr(400, err.Error())
+		}
+		return map[string]any{"ok": true, "data": map[string]any{"ddl": ddl}}, nil
+	})
+
+	// 插入行
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/table/rows", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		vals, _ := body["values"].(map[string]any)
+		affected, err := dbconn.InsertRow(conn, schema, table, vals)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "新增表数据", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 INSERT %s.%s：影响 %d 行", schema, table, affected))
+		return map[string]any{"ok": true, "rowsAffected": affected}, nil
+	})
+
+	// 更新行（按主键）
+	r.Perm("platform:servers-write").PATCH("/api/database/connections/:id/table/rows", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		pk, _ := body["pk"].(map[string]any)
+		vals, _ := body["values"].(map[string]any)
+		affected, err := dbconn.UpdateRow(conn, schema, table, pk, vals)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "修改表数据", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 UPDATE %s.%s：影响 %d 行", schema, table, affected))
+		return map[string]any{"ok": true, "rowsAffected": affected}, nil
+	})
+
+	// 删除行（按主键）
+	r.Perm("platform:servers-write").DELETE("/api/database/connections/:id/table/rows", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		pk, _ := body["pk"].(map[string]any)
+		affected, err := dbconn.DeleteRow(conn, schema, table, pk)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "删除表数据", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 DELETE %s.%s：影响 %d 行", schema, table, affected))
+		return map[string]any{"ok": true, "rowsAffected": affected}, nil
+	})
+
+	// 新增字段
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/table/columns", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		name := trim(body["name"], 100)
+		dataType := trim(body["type"], 100)
+		nullable, _ := body["nullable"].(bool)
+		defaultVal := trim(body["default"], 200)
+		comment := trim(body["comment"], 300)
+		if err := dbconn.AddColumn(conn, schema, table, name, dataType, nullable, defaultVal, comment); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "新增字段", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 ADD COLUMN %s.%s.%s %s", schema, table, name, dataType))
+		return map[string]any{"ok": true}, nil
+	})
+
+	// 删除字段
+	r.Perm("platform:servers-write").DELETE("/api/database/connections/:id/table/columns", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		name := trim(body["name"], 100)
+		if err := dbconn.DropColumn(conn, schema, table, name); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "删除字段", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 DROP COLUMN %s.%s.%s", schema, table, name))
+		return map[string]any{"ok": true}, nil
+	})
+
+	// 新增索引
+	r.Perm("platform:servers-write").POST("/api/database/connections/:id/table/indexes", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		name := trim(body["name"], 100)
+		colsRaw, _ := body["columns"].([]any)
+		cols := make([]string, 0, len(colsRaw))
+		for _, v := range colsRaw {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				cols = append(cols, strings.TrimSpace(s))
+			}
+		}
+		unique, _ := body["unique"].(bool)
+		if err := dbconn.CreateIndex(conn, schema, table, name, cols, unique); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "新增索引", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 CREATE INDEX %s ON %s.%s(%s)", name, schema, table, strings.Join(cols, ",")))
+		return map[string]any{"ok": true}, nil
+	})
+
+	// 删除索引
+	r.Perm("platform:servers-write").DELETE("/api/database/connections/:id/table/indexes", func(c *ctxT) (any, error) {
+		schema, table, conn, err := tableScope(c)
+		if err != nil {
+			return nil, err
+		}
+		if table == "" {
+			return nil, badRequest("缺少 table 参数")
+		}
+		body, err := readJSON(c.Request)
+		if err != nil {
+			return nil, badRequest("JSON 格式错误")
+		}
+		name := trim(body["name"], 100)
+		if err := dbconn.DropIndex(conn, schema, table, name); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		recordAuditSimple(c.Request, "删除索引", auditCatSQL, conn.Name+"."+table,
+			fmt.Sprintf("表格管理 DROP INDEX %s", name))
+		return map[string]any{"ok": true}, nil
+	})
+
 	// 元数据浏览（databases / tables / columns / indexes）
 	r.Perm(permServersWrite).GET("/api/database/connections/:id/meta", func(c *ctxT) (any, error) {
 		conn := dbConnStore.Find(c.Params["id"])

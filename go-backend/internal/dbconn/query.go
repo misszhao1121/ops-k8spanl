@@ -515,7 +515,11 @@ func listIndexes(ctx context.Context, db *sql.DB, kind Kind, schema, table strin
 		q = `SELECT index_name FROM all_indexes WHERE table_name = upper(:1)`
 		args = append(args, table)
 	case KindSQLite:
-		q = "PRAGMA index_list(`" + escapeIdent(table) + "`)"
+		// 直接查 sqlite_master：一次拿到索引名、唯一性与建索引语句，
+		// 从语句里解析列名（避免在 PRAGMA index_list 未关闭时再查 index_info
+		// 造成单连接等待）。
+		q = "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name"
+		args = append(args, table)
 	}
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -552,18 +556,15 @@ func listIndexes(ctx context.Context, db *sql.DB, kind Kind, schema, table strin
 			if err := rows.Scan(&name, &def); err == nil {
 				idx.Name = name
 				idx.Unique = strings.Contains(strings.ToUpper(def), "UNIQUE")
-				// 从定义里粗提列名
-				if i := strings.Index(strings.ToUpper(def), "("); i >= 0 {
-					if j := strings.Index(def[i:], ")"); j > 0 {
-						idx.Columns = []string{strings.TrimSpace(def[i+1 : i+j])}
-					}
-				}
+				// 从定义里解析列名（如 USING btree (f_account_id, f_deleted_at)）
+				idx.Columns = parseIndexColumns(def)
 			}
 		case KindSQLite:
-			var seq, name, unique, origin, partial string
-			if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err == nil {
+			var name, def string
+			if err := rows.Scan(&name, &def); err == nil {
 				idx.Name = name
-				idx.Unique = unique == "1"
+				idx.Unique = strings.Contains(strings.ToUpper(def), "UNIQUE INDEX")
+				idx.Columns = parseIndexColumns(def)
 			}
 		default:
 			var name string
@@ -580,4 +581,30 @@ func listIndexes(ctx context.Context, db *sql.DB, kind Kind, schema, table strin
 
 func escapeIdent(s string) string {
 	return strings.ReplaceAll(s, "`", "``")
+}
+
+// parseIndexColumns 从建索引语句里解析列名，如：
+//
+//	CREATE INDEX `idx` ON `t` (`name`, `age`)
+//
+// 返回 ["name", "age"]；解析失败返回空切片。
+func parseIndexColumns(def string) []string {
+	out := []string{}
+	i := strings.LastIndex(def, "(")
+	j := strings.LastIndex(def, ")")
+	if i < 0 || j <= i {
+		return out
+	}
+	for _, part := range strings.Split(def[i+1:j], ",") {
+		c := strings.TrimSpace(part)
+		c = strings.Trim(c, "`\"[] ")
+		// 去掉排序方向与长度前缀
+		if k := strings.IndexAny(c, " ("); k > 0 {
+			c = strings.TrimSpace(c[:k])
+		}
+		if c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }

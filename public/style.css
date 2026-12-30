@@ -415,6 +415,33 @@
 @media(max-width:1200px){.dbw{grid-template-columns:200px 1fr}.dbw-aside{display:none}}
 @media(max-width:820px){.dbw{grid-template-columns:1fr}.dbw-left{max-height:220px}}
 
+/* ===== 表格管理 ===== */
+.dbt-head{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#1b2027;border-bottom:1px solid #2a3038;flex-wrap:wrap}
+.dbt-head-title{display:flex;align-items:center;gap:6px;color:#e6edf3;font-size:15px;font-weight:800}
+.dbt-head-title svg{width:16px;height:16px;color:#58a6ff}
+.dbt-head-meta{color:#6e7b89;font-size:11px}
+.dbt-meta{margin-left:auto;color:#6e7b89;font-size:11px}
+.dbt-tabs{display:flex;gap:2px;padding:0 8px;background:#1f2429;border-bottom:1px solid #2a3038}
+.dbt-tab{background:transparent;border:0;border-bottom:2px solid transparent;color:#8b98a5;font-size:12px;padding:8px 14px;cursor:pointer}
+.dbt-tab:hover{color:#c9d1d9}
+.dbt-tab.active{color:#58a6ff;border-bottom-color:#58a6ff;font-weight:700}
+.dbt-body{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.dbt-toolbar{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#161b22;border-bottom:1px solid #21262d;flex-wrap:wrap}
+.dbt-hint{font-size:10px;color:#e3b341;padding:4px 10px;background:#2b2300;border-bottom:1px solid #3d2b00}
+.dbt-hint-inline{color:#6e7b89;font-size:11px}
+.dbt-page-info{color:#8b98a5;font-size:11px;padding:0 4px}
+.dbt-actions{white-space:nowrap;display:flex;gap:4px}
+.dbt-actions-head{text-align:center!important;cursor:default!important}
+.dbt-table td.dbt-actions{padding:4px 8px}
+.dbt-table td.dbt-actions .dbw-tool-btn{padding:2px 6px;font-size:10px;height:22px}
+.dbt-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;padding:14px}
+.dbt-stat{background:#1f2429;border:1px solid #2a3038;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.dbt-stat span{color:#6e7b89;font-size:10px}
+.dbt-stat b{color:#c9d1d9;font-size:12px;font-weight:600;word-break:break-all}
+.dbt-ddl{flex:1;overflow:auto;padding:12px}
+.dbt-ddl pre{margin:0;background:#0d1117;border:1px solid #2a3038;border-radius:8px;padding:12px;color:#c9d1d9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:19px;white-space:pre;overflow:auto}
+.dbw-tool-btn.danger:hover{background:#3d1517;border-color:#f85149;color:#f85149}
+
 /* ===== 数据库工作台（旧版样式保留兼容） ===== */
 .db-workbench{display:grid;grid-template-columns:225px 1fr 180px;gap:10px;min-height:640px}
 .db-sidebar,.db-aside{background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px;overflow:auto;max-height:760px}
