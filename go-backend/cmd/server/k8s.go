@@ -496,6 +496,36 @@ func registerK8SRoutes(r *httpapiRouter) {
 		return out, nil
 	})
 
+	// ---- 项目（命名空间）聚合概览：KubeSphere 风格「项目视图」 ----
+	r.GET("/api/k8s/clusters/:id/project", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		ns := queryStr(c, "namespace")
+		if ns == "" {
+			return nil, badRequest("缺少 namespace 参数")
+		}
+		out, err := k8sClient.ProjectSummary(*rec, ns)
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
+	// ---- 资源拓扑：节点 → Pod → Service → Ingress ----
+	r.GET("/api/k8s/clusters/:id/topology", func(c *ctxT) (any, error) {
+		rec := k8sStore.Find(c.Params["id"])
+		if rec == nil {
+			return nil, notFound("集群不存在")
+		}
+		out, err := k8sClient.Topology(*rec, queryStr(c, "namespace"))
+		if err != nil {
+			return nil, httpapiErr(502, err.Error())
+		}
+		return out, nil
+	})
+
 	// ---- 集群资源用量（metrics.k8s.io）----
 	r.GET("/api/k8s/clusters/:id/metrics", func(c *ctxT) (any, error) {
 		rec := k8sStore.Find(c.Params["id"])

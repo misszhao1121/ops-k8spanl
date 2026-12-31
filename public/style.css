@@ -442,6 +442,81 @@
 .dbt-ddl pre{margin:0;background:#0d1117;border:1px solid #2a3038;border-radius:8px;padding:12px;color:#c9d1d9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:19px;white-space:pre;overflow:auto}
 .dbw-tool-btn.danger:hover{background:#3d1517;border-color:#f85149;color:#f85149}
 
+/* ===== 项目视图（KubeSphere 风格） ===== */
+.ksp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.ksp-card{background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:14px;cursor:pointer;transition:box-shadow .15s,border-color .15s;display:flex;flex-direction:column;gap:10px}
+.ksp-card:hover{border-color:#b9d0f3;box-shadow:0 6px 18px rgba(22,74,160,.08)}
+.ksp-card-sys{background:#fbfcff}
+.ksp-card-head{display:flex;align-items:center;gap:8px}
+.ksp-card-icon{width:30px;height:30px;border-radius:8px;background:#eaf2ff;color:#2f6fed;display:grid;place-items:center;flex:none}
+.ksp-card-icon svg{width:16px;height:16px}
+.ksp-card-title{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.ksp-card-title b{font-size:13px;color:#16324f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ksp-card-go{color:#b9cbe3;display:inline-flex}
+.ksp-card-go svg{width:14px;height:14px}
+.ksp-card-stats{display:flex;gap:14px;padding:8px 0;border-top:1px solid #eef3fa;border-bottom:1px solid #eef3fa}
+.ksp-stat{display:flex;flex-direction:column;gap:2px}
+.ksp-stat b{font-size:16px;color:#16324f;font-weight:800}
+.ksp-stat span{font-size:10px;color:#8ba1bd}
+.ksp-card-foot{display:flex;gap:6px;flex-wrap:wrap}
+.ksp-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.ksp-head-left{display:flex;align-items:center;gap:10px;min-width:0}
+.ksp-head-icon{width:36px;height:36px;border-radius:10px;background:#eaf2ff;color:#2f6fed;display:grid;place-items:center;flex:none}
+.ksp-head-icon svg{width:18px;height:18px}
+.ksp-head-title{font-size:16px;font-weight:800;color:#0b2349}
+.ksp-head-sub{font-size:11px;color:#8ba1bd}
+.ksp-head-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ksp-tabs{display:flex;gap:2px;border-bottom:1px solid #e6eef8;margin-bottom:12px}
+.ksp-tab{background:transparent;border:0;border-bottom:2px solid transparent;color:#5d7695;font-size:12px;padding:8px 14px;cursor:pointer}
+.ksp-tab:hover{color:#1760ee}
+.ksp-tab.active{color:#1760ee;border-bottom-color:#1760ee;font-weight:800}
+.ksp-badge{background:#ffe9ec;color:#d3344a;border-radius:8px;padding:0 5px;font-size:9px;font-weight:800}
+.ksp-body{min-height:200px}
+
+/* ===== 资源拓扑 ===== */
+.ksp-topo-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:#5d7695;margin-bottom:10px}
+.ksp-topo-legend span{display:inline-flex;align-items:center;gap:5px}
+.ksp-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.ksp-dot-ing{background:#7c5cff}.ksp-dot-svc{background:#3e84ff}.ksp-dot-wl{background:#14bd89}.ksp-dot-pod{background:#f5a524}.ksp-dot-node{background:#61789a}
+.ksp-topo-wrap{padding:0;overflow:hidden}
+.ksp-topo-scroll{overflow:auto;max-height:640px;padding:10px}
+.ksp-topo{display:block}
+.ksp-topo-col-title{font-size:11px;font-weight:800}
+.ksp-topo-label{font-size:11px;font-weight:700;fill:#16324f}
+.ksp-topo-sub{font-size:9px;fill:#8ba1bd}
+.ksp-topo-node{cursor:pointer}
+.ksp-topo-node:hover rect:first-child{fill:#f5f9ff}
+.ksp-topo-foot{padding:8px 14px;border-top:1px solid #eef3fa;font-size:10px;color:#8ba1bd;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ksp-edge{display:inline-block;width:18px;height:2px;border-radius:2px;margin-right:4px;vertical-align:middle}
+.ksp-edge-routes{background:#7c5cff}.ksp-edge-selects{background:#3e84ff}.ksp-edge-owns{background:#14bd89}.ksp-edge-runs{background:#8ba1bd}
+
+/* ===== 资源详情页（工作负载 / 节点，KubeSphere 风格） ===== */
+.ksd-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.ksd-head-left{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.ksd-head-icon{width:36px;height:36px;border-radius:10px;background:#eaf2ff;color:#2f6fed;display:grid;place-items:center;flex:none}
+.ksd-head-icon svg{width:18px;height:18px}
+.ksd-head-title{font-size:16px;font-weight:800;color:#0b2349;word-break:break-all}
+.ksd-head-sub{font-size:11px;color:#8ba1bd}
+.ksd-head-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ksd-tabs{display:flex;gap:2px;border-bottom:1px solid #e6eef8;margin-bottom:12px}
+.ksd-tab{background:transparent;border:0;border-bottom:2px solid transparent;color:#5d7695;font-size:12px;padding:8px 14px;cursor:pointer}
+.ksd-tab:hover{color:#1760ee}
+.ksd-tab.active{color:#1760ee;border-bottom-color:#1760ee;font-weight:800}
+.ksd-body{min-height:200px}
+.ksd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
+.ksd-row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed #eef3fa;font-size:12px}
+.ksd-row span{color:#7b90ab;flex:none}
+.ksd-row b{color:#16324f;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.ksd-break{word-break:break-all}
+.ksd-tags{display:flex;flex-wrap:wrap;gap:6px}
+.ksd-tag{display:inline-flex;align-items:center;gap:3px;background:#f2f7ff;border:1px solid #dce7fb;color:#41628f;border-radius:6px;padding:3px 8px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ksd-tag b{color:#16324f;font-weight:700}
+.ksd-count{display:inline-block;background:#eaf2ff;color:#2f6fed;border-radius:8px;padding:0 6px;font-size:10px;font-weight:800;margin-left:4px}
+.ksd-container{padding:12px 14px}
+.ksd-container-head{display:flex;align-items:center;gap:7px;margin-bottom:8px;font-size:13px;color:#16324f}
+.ksd-container-icon{color:#2f6fed;display:inline-flex}
+.ksd-container-icon svg{width:16px;height:16px}
+
 /* ===== 数据库工作台（旧版样式保留兼容） ===== */
 .db-workbench{display:grid;grid-template-columns:225px 1fr 180px;gap:10px;min-height:640px}
 .db-sidebar,.db-aside{background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px;overflow:auto;max-height:760px}

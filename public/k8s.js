@@ -1417,7 +1417,7 @@ async function k8sNodesPage() {
     <td>${n.podCount} / ${n.allocatable.pods || '—'}</td>
     <td>${ago(n.age)}</td>
     <td><div class="inline-actions">
-      <button class="button small" data-action="k8s-describe" data-kind="nodes" data-name="${h(n.name)}">${I('info')} 详情</button>
+      <button class="button small primary" data-action="k8s-node-detail" data-name="${h(n.name)}">${I('info')} 详情页</button><button class="button small" data-action="k8s-describe" data-kind="nodes" data-name="${h(n.name)}">${I('info')} 详情</button>
       <button class="button small" data-action="k8s-node-events" data-name="${h(n.name)}">事件</button>
       ${nodeTerminalButton(n)}
       <button class="button small" data-action="k8s-node-pods" data-name="${h(n.name)}">Pod</button>
@@ -1517,7 +1517,8 @@ async function k8sWorkloadsPage() {
     conditions: { title: '条件', render: (w) => (w.conditions || []).map((c) => `<div class="k8s-sub ${(c.type === 'Available' || c.type === 'Complete') && c.status === 'True' ? 'green' : c.status === 'True' ? 'amber' : 'muted'}" title="${h(c.message)}">${h(c.type)}=${h(c.status)}${c.reason ? ' (' + h(c.reason) + ')' : ''}</div>`).join('') || '—' },
     age: { title: '运行时长', render: (w) => ago(w.age) },
     actions: { title: '操作', render: (w) => `<div class="inline-actions">
-      ${WL_EDITABLE.includes(w.kind) ? `<button class="button small primary" data-action="k8s-edit" data-kind="${h(w.kind)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">${I('edit')} 编辑</button>` : ''}
+      <button class="button small primary" data-action="k8s-workload-detail" data-kind="${h((meta.resource || '').toLowerCase())}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">${I('info')} 详情</button>
+      ${WL_EDITABLE.includes(w.kind) ? `<button class="button small" data-action="k8s-edit" data-kind="${h(w.kind)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">${I('edit')} 编辑</button>` : ''}
       ${['Deployment', 'StatefulSet', 'ReplicaSet'].includes(w.kind) ? `<button class="button small" data-action="k8s-scale" data-kind="${h(meta.resource)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}" data-replicas="${w.replicas ?? 1}">副本</button>` : ''}
       ${['Deployment', 'StatefulSet', 'DaemonSet'].includes(w.kind) ? `<button class="button small" data-action="k8s-restart" data-kind="${h(meta.resource)}" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">重启</button>` : ''}
       ${w.kind === 'Deployment' ? `<button class="button small" data-action="k8s-revisions" data-name="${h(w.name)}" data-ns="${h(w.namespace)}">回滚</button>` : ''}
