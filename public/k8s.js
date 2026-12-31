@@ -27,7 +27,7 @@ const wlSetSingleReplica = (on) => { try { localStorage.setItem(WL_SINGLE_KEY, o
 
 const kapi = (path, method = 'GET', data) => api('/k8s' + path, method, data);
 const currentCluster = () => S.clusters.find((c) => c.id === S.clusterId) || S.clusters[0] || null;
-const cid = () => { const c = currentCluster(); if (!c) throw new Error('请先在「容器平台 → 集群接入」中添加 Kubernetes 集群'); return c.id; };
+const cid = () => { const c = currentCluster(); if (!c) throw new Error('请先在「集群管理 → 集群接入」中添加 Kubernetes 集群'); return c.id; };
 const nsOf = () => S.namespace || (currentCluster() && currentCluster().namespace) || 'default';
 
 /* ------------------------------- 小工具 ------------------------------- */
@@ -72,7 +72,7 @@ const opButtons = (meta, x, extra = '', opts = {}) => `<div class="inline-action
   ${(meta.verbs || []).includes('delete') ? `<button class="button small danger" data-action="k8s-delete" data-kind="${h(meta.resource)}" data-name="${h(x.name)}" data-ns="${h(x.namespace || '')}">${I('trash')}</button>` : ''}`}</div>`;
 
 function clusterBar(extra = '') {
-  if (!S.clusters.length) return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「容器平台 → 集群接入」粘贴 kubeconfig。</div>`;
+  if (!S.clusters.length) return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「集群管理 → 集群接入」粘贴 kubeconfig。</div>`;
   const active = currentCluster();
   const options = S.clusters.map((c) => `<option value="${c.id}" ${active && c.id === active.id ? 'selected' : ''}>${h(c.name)}${c.lastVersion ? ' · ' + h(c.lastVersion) : c.lastError ? ' · 连接异常' : ''}</option>`).join('');
   const contextSelect = active && active.contexts && active.contexts.length > 1 ? `<select class="select small-select" data-kfilter="context">${active.contexts.map((x) => `<option value="${h(x.name)}" ${x.name === active.context ? 'selected' : ''}>ctx: ${h(x.name)}</option>`).join('')}</select>` : '';
@@ -1544,7 +1544,7 @@ async function k8sWorkloadsPage() {
   const colsWithSel = [selectCol, ...cols];
   return `${clusterBar()}
     <div class="toolbar"><div class="toolbar-left">${nsSelect(KIND_TABS.workloads)}<input class="input search" placeholder="标签选择器，如 app=web,env=prod" data-kfilter="label" value="${h(S.label)}"/></div>
-      <div class="toolbar-right">${selCount ? `<span class="k8s-meta">已选 ${selCount} 项</span><button class="button" data-action="k8s-batch-label">批量标签</button><button class="button" data-action="k8s-batch-annotate">批量注解</button><button class="button" data-action="k8s-batch-clear">清空选择</button>` : ''}<button class="button" data-action="k8s-single-replica" title="默认只显示副本数为 1 的负载">${I('sliders')} ${singleOnly ? '仅副本=1' : '显示全部'}${hiddenByReplica ? `（已隐藏 ${hiddenByReplica}）` : ''}</button><button class="button" data-action="k8s-cols">${I('settings')} 显示列${hiddenCount ? `（${cols.length}/${WL_COLS.length}）` : ''}</button><span class="k8s-meta">共 ${rows.length} 项${meta.remaining ? `（集群还有 ${meta.remaining} 项未取回）` : ''}${abnormal.length ? ` · <span class="red">${abnormal.length} 项异常</span>` : ''}</span></div></div>
+      <div class="toolbar-right"><button class="button primary" data-action="ksp-create-workload">${I('plus')} 创建工作负载</button>${selCount ? `<span class="k8s-meta">已选 ${selCount} 项</span><button class="button" data-action="k8s-batch-label">批量标签</button><button class="button" data-action="k8s-batch-annotate">批量注解</button><button class="button" data-action="k8s-batch-clear">清空选择</button>` : ''}<button class="button" data-action="k8s-single-replica" title="默认只显示副本数为 1 的负载">${I('sliders')} ${singleOnly ? '仅副本=1' : '显示全部'}${hiddenByReplica ? `（已隐藏 ${hiddenByReplica}）` : ''}</button><button class="button" data-action="k8s-cols">${I('settings')} 显示列${hiddenCount ? `（${cols.length}/${WL_COLS.length}）` : ''}</button><span class="k8s-meta">共 ${rows.length} 项${meta.remaining ? `（集群还有 ${meta.remaining} 项未取回）` : ''}${abnormal.length ? ` · <span class="red">${abnormal.length} 项异常</span>` : ''}</span></div></div>
     ${abnormal.length ? `<div class="mode-bar">${I('alert')} 未达期望副本或已暂停：${h(abnormal.map((a) => `${a.namespace}/${a.name}`).slice(0, 10).join('、'))}${abnormal.length > 10 ? ' …' : ''}</div>` : ''}
     ${tableHTML(colsWithSel, rows, `没有 ${meta.kind || S.kind} 资源${S.namespace ? `（命名空间 ${S.namespace}）` : ''}`, 'wl-table wl-cols-' + (cols.length + 1))}`;
 }

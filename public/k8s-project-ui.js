@@ -29,7 +29,7 @@ const kspApi = (path) => kapi(path);
 async function k8sProjectsPage() {
   await loadClusters();
   if (!S.clusters.length) {
-    return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「容器平台 → 集群接入」粘贴 kubeconfig。</div>`;
+    return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「集群管理 → 集群接入」粘贴 kubeconfig。</div>`;
   }
   const sum = await loadSummary();
   const nsList = (sum.namespaces || []).slice();
@@ -68,6 +68,7 @@ async function k8sProjectsPage() {
       <div class="content-note">以命名空间为「项目」组织资源：工作负载、容器组、服务、配额与事件</div></div>
       <div class="toolbar-right"><input class="input search" id="ksp-ns-search" placeholder="搜索命名空间…" value="${h(KSP.state.nsQuery || '')}"/>
       <button class="button" data-action="ksp-refresh">${I('refresh')} 刷新</button>
+      <button class="button" data-action="ksp-create-workload">${I('plus')} 创建工作负载</button>
       <button class="button primary" data-action="ksp-create-ns">${I('plus')} 新建命名空间</button></div></div>
     <div class="info-cards">
       <div class="info-card"><div class="info-card-label">项目（命名空间）</div><div class="info-card-number">${nsList.length}</div><div class="info-card-foot">当前集群的命名空间总数</div></div>
@@ -213,7 +214,7 @@ function renderKspEvents(p) {
 async function k8sTopologyPage() {
   await loadClusters();
   if (!S.clusters.length) {
-    return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「容器平台 → 集群接入」粘贴 kubeconfig。</div>`;
+    return `<div class="mode-bar">${I('info')} 尚未接入 Kubernetes 集群。请到「集群管理 → 集群接入」粘贴 kubeconfig。</div>`;
   }
   const ns = S.namespace || '';
   if (!KSP.state.topology || Date.now() - KSP.state.topologyAt > 15000) {
@@ -306,8 +307,107 @@ function renderKspTopology(t) {
   </div>`;
 }
 
+/* ============================ 创建工作负载向导 ============================ */
+/** 组装 Deployment / StatefulSet / DaemonSet 的 YAML（KubeSphere 风格的简单表单）。 */
+function buildWorkloadYaml(d) {
+  const name = String(d.name || '').trim();
+  const ns = String(d.namespace || '').trim() || 'default';
+  const image = String(d.image || '').trim();
+  const replicas = Math.max(0, parseInt(d.replicas || '1', 10) || 1);
+  const port = parseInt(d.port || '80', 10) || 80;
+  const kind = d.kind === 'statefulset' ? 'StatefulSet' : (d.kind === 'daemonset' ? 'DaemonSet' : 'Deployment');
+  const lines = [
+    'apiVersion: apps/v1',
+    'kind: ' + kind,
+    'metadata:',
+    '  name: ' + name,
+    '  namespace: ' + ns,
+    '  labels:',
+    '    app: ' + name,
+    'spec:',
+  ];
+  if (kind !== 'DaemonSet') lines.push('  replicas: ' + replicas);
+  lines.push('  selector:', '    matchLabels:', '      app: ' + name);
+  lines.push('  template:', '    metadata:', '      labels:', '        app: ' + name, '    spec:', '      containers:');
+  lines.push('        - name: ' + name);
+  lines.push('          image: ' + image);
+  lines.push('          ports:');
+  lines.push('            - containerPort: ' + port);
+  const res = [];
+  if (d.cpu) res.push('              cpu: "' + d.cpu + '"');
+  if (d.memory) res.push('              memory: "' + d.memory + '"');
+  if (res.length) {
+    lines.push('          resources:', '            requests:', ...res);
+  }
+  if (d.env) {
+    lines.push('          env:');
+    for (const pair of String(d.env).split(',')) {
+      const i = pair.indexOf('=');
+      if (i > 0) lines.push('            - name: ' + pair.slice(0, i).trim(), '              value: "' + pair.slice(i + 1).trim().replace(/"/g, '\\"') + '"');
+    }
+  }
+  if (kind === 'StatefulSet') {
+    lines.push('  serviceName: ' + name);
+  }
+  lines.push('---');
+  lines.push('apiVersion: v1');
+  lines.push('kind: Service');
+  lines.push('metadata:');
+  lines.push('  name: ' + name);
+  lines.push('  namespace: ' + ns);
+  lines.push('spec:');
+  lines.push('  selector:');
+  lines.push('    app: ' + name);
+  lines.push('  ports:');
+  lines.push('    - port: ' + port);
+  lines.push('      targetPort: ' + port);
+  return { yaml: lines.join('\n') + '\n', kind, name, ns, port };
+}
+
+/** 打开「创建工作负载」向导（表单 → 生成 YAML → apply）。 */
+function openCreateWorkload() {
+  const nsList = (S.summary && S.summary.namespaces ? S.summary.namespaces.map((n) => n.name) : ['default', 'kube-system']);
+  formModal('创建工作负载', [
+    { name: 'kind', label: '工作负载类型', type: 'select', options: [['deployment', 'Deployment（无状态应用）'], ['statefulset', 'StatefulSet（有状态应用）'], ['daemonset', 'DaemonSet（每节点一个）']] },
+    { name: 'name', label: '名称', required: true, help: '小写字母、数字与连字符' },
+    { name: 'namespace', label: '命名空间', type: 'select', options: nsList.map((n) => [n, n]) },
+    { name: 'image', label: '容器镜像', required: true, ph: 'nginx:1.25' },
+    { name: 'replicas', label: '副本数', type: 'number', default: '1', help: 'DaemonSet 忽略此项' },
+    { name: 'port', label: '容器端口', type: 'number', default: '80' },
+    { name: 'cpu', label: 'CPU 请求', help: '如 100m / 1；留空不设置' },
+    { name: 'memory', label: '内存请求', help: '如 128Mi；留空不设置' },
+    { name: 'env', label: '环境变量（k=v，逗号分隔）', help: '可选，如 MODE=prod,LEVEL=info' }
+  ], { kind: 'deployment', replicas: '1', port: '80' }, async (data) => {
+    const name = String(data.name || '').trim();
+    if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name)) { toast('名称不合法（小写字母、数字、连字符）', true); return; }
+    if (!String(data.image || '').trim()) { toast('请填写容器镜像', true); return; }
+    const built = buildWorkloadYaml(data);
+    const wlDesc = '将在命名空间 ' + built.ns + ' 中创建 ' + built.kind + ' 与 Service，镜像 ' + String(data.image || '');
+    confirmAction({
+      title: '确认创建 ' + built.kind + ' · ' + built.name,
+      description: wlDesc,
+      danger: false,
+      run: async () => {
+        try {
+          const out = await kapi(`/clusters/${cid()}/apply`, 'POST', { yaml: built.yaml, namespace: built.ns, dryRun: false, confirm: true });
+          const failed = (out.results || []).filter((r) => r.error);
+          if (failed.length) { toast('创建失败：' + (failed[0].error || ''), true); return; }
+          const doneText = '已创建 ' + built.kind + ' ' + built.name;
+          toast(doneText);
+          K8S.cache = {};
+          S.summaryAt = 0;
+          S.namespace = built.ns;
+          S.kind = built.kind === 'Deployment' ? 'deployments' : (built.kind === 'StatefulSet' ? 'statefulsets' : 'daemonsets');
+          go('k8s-workloads');
+        } catch (e) { toast(e.message, true); }
+      }
+    });
+  }, 620);
+}
+
 /* ============================ 交互 ============================ */
 const kspClicks = {
+  'ksp-create-workload': () => openCreateWorkload(),
   'ksp-refresh': async () => {
     K8S.cache = {};
     S.summaryAt = 0;
@@ -373,7 +473,7 @@ const kspClicks = {
       try {
         const out = await kapi(`/clusters/${cid()}/apply`, 'POST', { yaml, namespace: '', dryRun: false, confirm: true });
         const r = (out.results || [])[0] || {};
-        if (r.ok === false) { toast(r.error || '创建失败', true); return; }
+        if (r.error) { toast(r.error || '创建失败', true); return; }
         toast('命名空间已创建');
         K8S.cache = {};
         S.summaryAt = 0;
