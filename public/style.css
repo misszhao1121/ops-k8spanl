@@ -442,6 +442,16 @@
 .dbt-ddl pre{margin:0;background:#0d1117;border:1px solid #2a3038;border-radius:8px;padding:12px;color:#c9d1d9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:19px;white-space:pre;overflow:auto}
 .dbw-tool-btn.danger:hover{background:#3d1517;border-color:#f85149;color:#f85149}
 
+/* ===== 集群信息条（KubeSphere 风格概览头部） ===== */
+.ksp-cluster-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.ksp-cluster-bar-main{display:flex;align-items:center;gap:10px;min-width:0}
+.ksp-cluster-icon{width:38px;height:38px;border-radius:10px;background:#eaf2ff;color:#2f6fed;display:grid;place-items:center;flex:none}
+.ksp-cluster-icon svg{width:19px;height:19px}
+.ksp-cluster-name{font-size:15px;font-weight:800;color:#0b2349}
+.ksp-cluster-meta{font-size:11px;color:#8ba1bd;word-break:break-all}
+.ksp-cluster-chips{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ksp-cluster-right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
 /* ===== 项目视图（KubeSphere 风格） ===== */
 .ksp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
 .ksp-card{background:#fff;border:1px solid #e2eaf5;border-radius:12px;padding:14px;cursor:pointer;transition:box-shadow .15s,border-color .15s;display:flex;flex-direction:column;gap:10px}

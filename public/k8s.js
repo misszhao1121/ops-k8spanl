@@ -1377,7 +1377,28 @@ async function k8sOverviewPage() {
   const h2 = data.health; const cap = data.capacity;
   const cpuPct = pctOf(data.usage.cpuM, cap.allocCpuM); const memPct = pctOf(data.usage.mem, cap.allocMem);
   const reqCpuPct = pctOf(data.requests.cpuM, cap.allocCpuM); const reqMemPct = pctOf(data.requests.mem, cap.allocMem);
+  const roles = data.nodeRoles || [];
+  const nsDist = data.nsDistribution || [];
   return `${clusterBar()}
+    <div class="ksp-cluster-bar">
+      <div class="ksp-cluster-bar-main">
+        <span class="ksp-cluster-icon">${I('globe')}</span>
+        <div>
+          <div class="ksp-cluster-name">${h((data.cluster || {}).name || '集群')}</div>
+          <div class="ksp-cluster-meta">${h((data.cluster || {}).server || '')} · ${h((data.version || {}).gitVersion || '')}${(data.version || {}).platform ? ' · ' + h(data.version.platform) : ''}</div>
+        </div>
+      </div>
+      <div class="ksp-cluster-chips">
+        ${roles.map((r) => chip(r.role + ' × ' + r.count, 'blue')).join('')}
+        ${chip('节点 ' + h2.nodesReady + '/' + h2.nodes, h2.nodesReady === h2.nodes ? 'green' : 'red')}
+        ${chip('命名空间 ' + h2.namespaces, '')}
+      </div>
+      <div class="ksp-cluster-right">
+        <button class="button small" data-action="go" data-page="k8s-projects">${I('folder')} 项目</button>
+        <button class="button small" data-action="go" data-page="k8s-topology">${I('layers')} 拓扑</button>
+        <button class="button small primary" data-action="ksp-create-workload">${I('plus')} 创建工作负载</button>
+      </div>
+    </div>
     <div class="info-cards">
       <div class="info-card"><div class="info-card-label">节点 Ready</div><div class="info-card-number ${h2.nodesReady === h2.nodes ? 'green' : 'red'}">${h2.nodesReady}/${h2.nodes}</div><div class="info-card-foot">${h2.nodesSchedulingDisabled ? h2.nodesSchedulingDisabled + ' 个已封锁' : '全部可调度'}</div></div>
       <div class="info-card"><div class="info-card-label">容器组</div><div class="info-card-number ${h2.podsAbnormal ? 'amber' : 'green'}">${h2.podsRunning}/${h2.pods}</div><div class="info-card-foot">Running · 异常 ${h2.podsAbnormal}</div></div>
@@ -1385,6 +1406,7 @@ async function k8sOverviewPage() {
       <div class="info-card"><div class="info-card-label">内存实时用量</div><div class="info-card-number">${memText(data.usage.mem)}</div><div class="info-card-foot">${bar(memPct, memPct + '% / 可分配 ' + memText(cap.allocMem))}</div></div>
       <div class="info-card"><div class="info-card-label">Requests 汇总</div><div class="info-card-number">${cpuText(data.requests.cpuM)}</div><div class="info-card-foot">${bar(reqCpuPct, `CPU ${reqCpuPct}% · 内存 ${reqMemPct}%`)}<div class="k8s-sub">内存 ${memText(data.requests.mem)} · Limits ${memText(data.requests.memLimit)}</div></div></div>
       <div class="info-card"><div class="info-card-label">Warning 事件</div><div class="info-card-number ${h2.warnings ? 'red' : 'green'}">${h2.warnings}</div><div class="info-card-foot">Service ${h2.services} · Ingress ${h2.ingresses} · PVC未绑定 ${h2.pvcsPending}</div></div>
+      <div class="info-card"><div class="info-card-label">工作负载</div><div class="info-card-number">${(h2.deployments || 0) + (h2.statefulSets || 0) + (h2.daemonSets || 0) + (h2.jobs || 0) + (h2.cronJobs || 0)}</div><div class="info-card-foot">Deploy ${h2.deployments || 0} · STS ${h2.statefulSets || 0} · DS ${h2.daemonSets || 0} · Job ${h2.jobs || 0} · Cron ${h2.cronJobs || 0}</div></div>
     </div>
     <div class="section-grid">
       <div class="panel"><div class="panel-head"><div><div class="panel-title">节点状态与水位</div><div class="panel-desc">${h(data.version.gitVersion || '')} · 指标采集 ${fmt(data.metricsCollectedAt)}${h2.metricsAvailable ? '' : ' · 无 metrics-server'}</div></div><button class="link-action" data-action="go" data-page="k8s-nodes">节点管理 ${I('chevron')}</button></div>
@@ -1394,8 +1416,8 @@ async function k8sOverviewPage() {
         <div class="k8s-phases">${Object.entries(data.phaseCount || {}).map(([k, v]) => `${phaseTag(k)} <b>${v}</b>`).join(' ')}</div></div>
     </div>
     <div class="section-grid">
-      <div class="panel"><div class="panel-head"><div><div class="panel-title">命名空间负载 TOP10</div></div></div>
-        ${tableHTML([{ title: '命名空间', render: (n) => `<b>${h(n.name)}</b> ${phaseTag(n.status)}` }, { title: 'Pod 数', render: (n) => n.pods }, { title: '占比', render: (n) => bar(pctOf(n.pods, data.health.pods), n.pods + ' 个') }, { title: '创建时间', render: (n) => fmt(n.createdAt) }], data.namespaces.slice(0, 10), '无') }</div>
+      <div class="panel"><div class="panel-head"><div><div class="panel-title">项目（命名空间）资源分布</div><div class="panel-desc">按 Pod 数排序</div></div><button class="link-action" data-action="go" data-page="k8s-projects">全部项目 ${I('chevron')}</button></div>
+        ${tableHTML([{ title: '项目', render: (n) => `<b>${h(n.name)}</b> ${phaseTag(n.status)}` }, { title: 'Pod', render: (n) => n.pods }, { title: 'Deployment', render: (n) => n.deployments || 0 }, { title: 'Service', render: (n) => n.services || 0 }, { title: 'Ingress', render: (n) => n.ingresses || 0 }, { title: 'PVC', render: (n) => n.pvc || 0 }, { title: '占比', render: (n) => bar(pctOf(n.pods, data.health.pods), n.pods + ' 个') }], nsDist, '无') }</div>
       <div class="panel"><div class="panel-head"><div><div class="panel-title">高重启 / 高负载容器组</div><div class="panel-desc">优先排查</div></div><button class="link-action" data-action="go" data-page="k8s-pods">容器组 ${I('chevron')}</button></div>
         ${tableHTML([{ title: '名称', render: (p) => `<b>${h(p.name)}</b><div class="k8s-sub">${h(p.namespace)}</div>` }, { title: '状态', render: (p) => phaseTag(p.phase) }, { title: '重启', render: (p) => `<span class="${p.restarts ? 'red' : ''}">${p.restarts}</span>` }, { title: 'CPU', render: (p) => cpuText(p.cpuM) }, { title: '内存', render: (p) => memText(p.mem) }], data.hotPods, '无') }</div>
     </div>

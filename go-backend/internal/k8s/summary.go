@@ -44,6 +44,7 @@ func (m *Client) Summary(cluster Cluster) (map[string]any, error) {
 	deps, _ := cs.AppsV1().Deployments("").List(ctx, metav1.ListOptions{Limit: 500})
 	sts, _ := cs.AppsV1().StatefulSets("").List(ctx, metav1.ListOptions{Limit: 500})
 	dss, _ := cs.AppsV1().DaemonSets("").List(ctx, metav1.ListOptions{Limit: 500})
+	repsets, _ := cs.AppsV1().ReplicaSets("").List(ctx, metav1.ListOptions{Limit: 1000})
 	jobs, _ := cs.BatchV1().Jobs("").List(ctx, metav1.ListOptions{Limit: 300})
 	cron, _ := cs.BatchV1().CronJobs("").List(ctx, metav1.ListOptions{Limit: 300})
 	svcs, _ := cs.CoreV1().Services("").List(ctx, metav1.ListOptions{Limit: 2000})
@@ -222,6 +223,75 @@ func (m *Client) Summary(cluster Cluster) (map[string]any, error) {
 		}
 	}
 
+	// ---- 命名空间资源分布（KubeSphere 概览的「项目分布」） ----
+	nsDist := map[string]map[string]int{}
+	for _, p := range pods.Items {
+		d := nsDist[p.Namespace]
+		if d == nil {
+			d = map[string]int{"pods": 0, "deployments": 0, "services": 0, "ingresses": 0, "pvc": 0}
+			nsDist[p.Namespace] = d
+		}
+		d["pods"]++
+	}
+	for _, d := range deps.Items {
+		if x := nsDist[d.Namespace]; x != nil {
+			x["deployments"]++
+		}
+	}
+	for _, s := range svcs.Items {
+		if x := nsDist[s.Namespace]; x != nil {
+			x["services"]++
+		}
+	}
+	for _, g := range ings.Items {
+		if x := nsDist[g.Namespace]; x != nil {
+			x["ingresses"]++
+		}
+	}
+	for _, p := range pvcs.Items {
+		if x := nsDist[p.Namespace]; x != nil {
+			x["pvc"]++
+		}
+	}
+	nsDistRows := []map[string]any{}
+	for _, n := range nsRows {
+		d := nsDist[n["name"].(string)]
+		if d == nil {
+			d = map[string]int{"pods": 0, "deployments": 0, "services": 0, "ingresses": 0, "pvc": 0}
+		}
+		nsDistRows = append(nsDistRows, map[string]any{
+			"name": n["name"], "pods": d["pods"], "deployments": d["deployments"],
+			"services": d["services"], "ingresses": d["ingresses"], "pvc": d["pvc"],
+			"status": n["status"], "age": n["age"],
+		})
+	}
+	sort.SliceStable(nsDistRows, func(i, j int) bool {
+		return nsDistRows[i]["pods"].(int) > nsDistRows[j]["pods"].(int)
+	})
+	if len(nsDistRows) > 12 {
+		nsDistRows = nsDistRows[:12]
+	}
+
+	// ---- 节点角色分布 ----
+	roleDist := map[string]int{}
+	for _, n := range nodeList {
+		roles, _ := n["roles"].([]string)
+		if len(roles) == 0 {
+			roleDist["worker"]++
+			continue
+		}
+		for _, r := range roles {
+			roleDist[r]++
+		}
+	}
+	roleRows := []map[string]any{}
+	for r, c := range roleDist {
+		roleRows = append(roleRows, map[string]any{"role": r, "count": c})
+	}
+	sort.SliceStable(roleRows, func(i, j int) bool {
+		return roleRows[i]["count"].(int) > roleRows[j]["count"].(int)
+	})
+
 	return map[string]any{
 		"cluster": map[string]any{
 			"id": cluster.ID, "name": cluster.Name, "server": cluster.Server,
@@ -237,16 +307,21 @@ func (m *Client) Summary(cluster Cluster) (map[string]any, error) {
 			"ingresses": len(ings.Items), "pvcs": len(pvcs.Items),
 			"pvcsPending": pvcsPending, "warnings": warnings,
 			"metricsAvailable": metricsAvailable(cs), "storageClasses": len(scs.Items),
+			"jobs": len(jobs.Items), "cronJobs": len(cron.Items),
+			"statefulSets": len(sts.Items), "daemonSets": len(dss.Items),
+			"replicaSets": len(repsets.Items),
 		},
-		"capacity":   cap,
-		"requests":   requests,
-		"usage":      map[string]any{"cpuM": 0, "mem": 0},
-		"nodes":      nodeList,
-		"namespaces": nsRows,
-		"workloads":  workloads,
-		"phaseCount": phaseCount,
-		"hotPods":    hotPods,
-		"events":     evRows,
+		"capacity":       cap,
+		"requests":       requests,
+		"usage":          map[string]any{"cpuM": 0, "mem": 0},
+		"nodes":          nodeList,
+		"namespaces":     nsRows,
+		"workloads":      workloads,
+		"phaseCount":     phaseCount,
+		"hotPods":        hotPods,
+		"events":         evRows,
+		"nsDistribution": nsDistRows,
+		"nodeRoles":      roleRows,
 		"errors": map[string]any{
 			"nodes": "", "pods": "", "deployments": "", "ingresses": "",
 		},
