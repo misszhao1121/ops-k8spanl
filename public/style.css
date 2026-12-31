@@ -489,6 +489,12 @@
 .ksp-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
 .ksp-dot-ing{background:#7c5cff}.ksp-dot-svc{background:#3e84ff}.ksp-dot-wl{background:#14bd89}.ksp-dot-pod{background:#f5a524}.ksp-dot-node{background:#61789a}
 .ksp-topo-wrap{padding:0;overflow:hidden}
+.ksp-topo-toolbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #eef3fa;background:#fafcff;flex-wrap:wrap}
+.ksp-topo-hint{font-size:11px;color:#8ba1bd}
+.ksp-topo-stat{font-size:11px;color:#6e7b89}
+.ksp-topo-check{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#5d7695;cursor:pointer;white-space:nowrap}
+.ksp-topo-check input{accent-color:#1760ee}
+.ksp-topo-selected{font-size:11px;color:#1760ee;font-weight:700;margin-left:auto}
 .ksp-topo-scroll{overflow:auto;max-height:640px;padding:10px}
 .ksp-topo{display:block}
 .ksp-topo-col-title{font-size:11px;font-weight:800}
@@ -496,6 +502,18 @@
 .ksp-topo-sub{font-size:9px;fill:#8ba1bd}
 .ksp-topo-node{cursor:pointer}
 .ksp-topo-node:hover rect:first-child{fill:#f5f9ff}
+/* ---- 动态流动连线 ---- */
+.ksp-topo-edge{transition:opacity .25s,stroke-width .25s}
+.ksp-topo-edge.is-active{stroke-width:2.2;opacity:1;stroke-dasharray:8 6;animation:ksp-flow 1.1s linear infinite}
+.ksp-topo-edge.is-dim{opacity:.08}
+/* ---- 选中高亮 ---- */
+.ksp-topo-node.is-selected rect:first-child{stroke-width:2.4;filter:drop-shadow(0 2px 6px rgba(47,111,237,.45))}
+.ksp-topo-node.is-selected .ksp-topo-label{font-size:12px}
+.ksp-topo-node.is-related rect:first-child{stroke-width:2;fill:#f2f7ff}
+.ksp-topo-node.is-dim{opacity:.25}
+.ksp-topo-node.is-dim .ksp-topo-label,.ksp-topo-node.is-dim .ksp-topo-sub{fill:#a9bcd4}
+@keyframes ksp-flow{to{stroke-dashoffset:-28}}
+@media (prefers-reduced-motion:reduce){.ksp-topo-edge.is-active{animation:none;stroke-dasharray:none}}
 .ksp-topo-foot{padding:8px 14px;border-top:1px solid #eef3fa;font-size:10px;color:#8ba1bd;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .ksp-edge{display:inline-block;width:18px;height:2px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .ksp-edge-routes{background:#7c5cff}.ksp-edge-selects{background:#3e84ff}.ksp-edge-owns{background:#14bd89}.ksp-edge-runs{background:#8ba1bd}

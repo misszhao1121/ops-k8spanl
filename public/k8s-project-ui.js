@@ -19,6 +19,9 @@ const KSP = {
     topology: null,      // /topology 返回数据
     topologyAt: 0,
     nsQuery: '',
+    topoSelected: '',   // 拓扑中选中的资源 id
+    topoFull: false,     // 拓扑是否显示全部资源（含无连接的）
+    topoTrimmed: {},    // 各列被折叠的条目数（供统计展示）
   }
 };
 window.KSP = KSP;
@@ -242,18 +245,45 @@ async function k8sTopologyPage() {
     ${renderKspTopology(t)}`;
 }
 
-/** 把拓扑数据画成 SVG（分层列布局 + 贝塞尔连线）。 */
+/** 把拓扑数据画成 SVG（分层列布局 + 贝塞尔连线）。
+ * 选中某个资源时，高亮它以及与之直接相关的资源，其余淡出；
+ * 相关连线使用流动虚线动画表示数据流向。
+ */
 function renderKspTopology(t) {
   const ing = t.ingresses || [], svc = t.services || [], wl = t.workloads || [], pods = t.pods || [], nodes = t.nodes || [];
   if (!ing.length && !svc.length && !pods.length && !nodes.length) {
     return '<div class="panel"><div class="empty">当前命名空间没有可展示的资源</div></div>';
   }
+  // 大集群下全量渲染会生成上万个 SVG 节点，页面卡顿：
+  // 默认只渲染「与其它资源有连接」的核心资源，其余按需查看。
+  const allEdgesRaw = (t.edges || []).filter((e) => pos0(e));
+  function pos0(e){return !!(e && e.from && e.to);}
+  const degree = {};
+  (t.edges || []).forEach((e) => { if (!e || !e.from || !e.to) return;
+    degree[e.from] = (degree[e.from] || 0) + 1;
+    degree[e.to] = (degree[e.to] || 0) + 1;
+  });
+  const keep = (it) => (degree[it.id] || 0) > 0;
+  const filterItems = (list) => (KSP.state.topoFull ? list : list.filter(keep));
+  // 单列条目上限：超大集群下全量渲染会生成 4 万像素高的 SVG，浏览器卡死。
+  // 超过上限时按「度」（连接数）取前 N 条，其余折叠。
+  const MAX_PER_COL = 40;
+  const trimmed = {};
+  KSP.state.topoTrimmed = trimmed;
+  const capItems = (key, list) => {
+    // 「显示全部资源」时不做条数限制
+    if (KSP.state.topoFull) { trimmed[key] = 0; return list; }
+    if (list.length <= MAX_PER_COL) { trimmed[key] = 0; return list; }
+    const sorted = list.slice().sort((a, b) => (degree[b.id] || 0) - (degree[a.id] || 0));
+    trimmed[key] = list.length - MAX_PER_COL;
+    return sorted.slice(0, MAX_PER_COL);
+  };
   const cols = [
-    { key: 'ingress', title: 'Ingress', items: ing, color: '#7c5cff' },
-    { key: 'service', title: 'Service', items: svc, color: '#3e84ff' },
-    { key: 'workload', title: '工作负载', items: wl, color: '#14bd89' },
-    { key: 'pod', title: 'Pod', items: pods, color: '#f5a524' },
-    { key: 'node', title: '节点', items: nodes, color: '#61789a' },
+    { key: 'ingress', title: 'Ingress', items: capItems('ingress', filterItems(ing)), color: '#7c5cff' },
+    { key: 'service', title: 'Service', items: capItems('service', filterItems(svc)), color: '#3e84ff' },
+    { key: 'workload', title: '工作负载', items: capItems('workload', filterItems(wl)), color: '#14bd89' },
+    { key: 'pod', title: 'Pod', items: capItems('pod', filterItems(pods)), color: '#f5a524' },
+    { key: 'node', title: '节点', items: capItems('node', filterItems(nodes)), color: '#61789a' },
   ];
   const COL_W = 210, NODE_W = 170, NODE_H = 38, ROW_H = 56, TOP = 46;
   const pos = {}; // id -> {x, y}
@@ -268,18 +298,33 @@ function renderKspTopology(t) {
   const H = TOP + maxRows * ROW_H + 20;
   const W = 20 + cols.length * COL_W + 20;
 
-  const edges = (t.edges || []).filter((e) => pos[e.from] && pos[e.to]);
-  const edgeHtml = edges.map((e) => {
+  // 邻接表：用于计算选中节点的相关资源
+  const allEdges = (t.edges || []).filter((e) => pos[e.from] && pos[e.to]);
+  const related = {}; // id -> Set(相邻 id)
+  const touch = (a, b) => {
+    if (!related[a]) related[a] = new Set();
+    related[a].add(b);
+    if (!related[b]) related[b] = new Set();
+    related[b].add(a);
+  };
+  allEdges.forEach((e) => touch(e.from, e.to));
+  // 序列化到 data 属性，供前端计算高亮
+  const relAttr = (id) => (related[id] ? Array.from(related[id]).join(',') : '');
+
+  const edgeTone = (type) => type === 'routes' ? '#7c5cff' : type === 'selects' ? '#3e84ff' : type === 'owns' ? '#14bd89' : '#8ba1bd';
+
+  const edgeHtml = allEdges.map((e) => {
     const a = pos[e.from], b = pos[e.to];
     const x1 = a.x + a.w, y1 = a.y + a.h / 2;
     const x2 = b.x, y2 = b.y + b.h / 2;
     const mid = (x1 + x2) / 2;
-    const tone = e.type === 'routes' ? '#7c5cff' : e.type === 'selects' ? '#3e84ff' : e.type === 'owns' ? '#14bd89' : '#8ba1bd';
-    return `<path d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}" fill="none" stroke="${tone}" stroke-width="1.4" opacity="0.55"/>`;
+    const tone = edgeTone(e.type);
+    return `<path class="ksp-topo-edge ksp-edge-${h(e.type)}" data-from="${h(e.from)}" data-to="${h(e.to)}" d="M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}" fill="none" stroke="${tone}" stroke-width="1.4" opacity="0.5"/>`;
   }).join('');
 
   const nodeHtml = cols.map((c) => {
-    const header = `<text x="${c.x}" y="26" class="ksp-topo-col-title" fill="${c.color}">${h(c.title)} (${c.items.length})</text>`;
+    const more = trimmed[c.key] || 0;
+    const header = `<text x="${c.x}" y="26" class="ksp-topo-col-title" fill="${c.color}">${h(c.title)} (${c.items.length}${more ? '+' + more : ''})</text>`;
     const boxes = c.items.map((it) => {
       const p = pos[it.id];
       const label = String(it.name || '').length > 20 ? String(it.name).slice(0, 19) + '…' : String(it.name || '');
@@ -291,7 +336,7 @@ function renderKspTopology(t) {
       else if (c.key === 'ingress') sub = (it.hosts || []).join(', ').slice(0, 24);
       const subEl = sub ? `<text x="${p.x + 12}" y="${p.y + 30}" class="ksp-topo-sub">${h(sub)}</text>` : '';
       const tone = c.key === 'pod' && it.phase && !['Running', 'Succeeded', 'Completed'].includes(it.phase) ? '#f0455c' : c.color;
-      return `<g class="ksp-topo-node" data-action="ksp-topo-node" data-kind="${h(c.key)}" data-name="${h(it.name || '')}" data-ns="${h(it.namespace || '')}">
+      return `<g class="ksp-topo-node" data-action="ksp-topo-node" data-kind="${h(c.key)}" data-name="${h(it.name || '')}" data-ns="${h(it.namespace || '')}" data-id="${h(it.id)}" data-related="${h(relAttr(it.id))}">
         <rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="8" fill="#ffffff" stroke="${tone}" stroke-width="1.3"/>
         <rect x="${p.x}" y="${p.y}" width="4" height="${p.h}" rx="2" fill="${tone}"/>
         <text x="${p.x + 12}" y="${p.y + 16}" class="ksp-topo-label">${h(label)}</text>
@@ -301,12 +346,23 @@ function renderKspTopology(t) {
     return header + boxes;
   }).join('');
 
-  return `<div class="panel ksp-topo-wrap">
-    <div class="ksp-topo-scroll"><svg class="ksp-topo" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${edgeHtml}${nodeHtml}</svg></div>
+  const selected = KSP.state.topoSelected || '';
+  const selName = selected ? (t.__names && t.__names[selected]) || '' : '';
+  return `<div class="panel ksp-topo-wrap" data-selected="${h(selected)}">
+    <div class="ksp-topo-toolbar">
+      <span class="ksp-topo-hint">点击任意资源，高亮其上下游关联</span>
+      <span class="ksp-topo-stat" data-role="topo-stat"></span>
+      <label class="ksp-topo-check"><input type="checkbox" data-action="ksp-topo-full" ${KSP.state.topoFull ? 'checked' : ''}/> 显示全部资源（含无连接的）</label>
+      <span class="ksp-topo-selected" data-role="selected-info">${selName ? '已选中：' + h(selName) : '未选中'}</span>
+      <button class="button small" data-action="ksp-topo-clear" ${selected ? '' : 'disabled'}>清除选择</button>
+    </div>
+    <div class="ksp-topo-scroll"><svg class="ksp-topo" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+      <g class="ksp-topo-edges">${edgeHtml}</g>
+      <g class="ksp-topo-nodes">${nodeHtml}</g>
+    </svg></div>
     <div class="ksp-topo-foot">连线含义：<span class="ksp-edge ksp-edge-routes"></span>Ingress 路由到 Service · <span class="ksp-edge ksp-edge-selects"></span>Service 按 selector 选中 Pod · <span class="ksp-edge ksp-edge-owns"></span>工作负载拥有 Pod · <span class="ksp-edge ksp-edge-runs"></span>Pod 运行在节点</div>
   </div>`;
 }
-
 /* ============================ 创建工作负载向导 ============================ */
 /** 组装 Deployment / StatefulSet / DaemonSet 的 YAML（KubeSphere 风格的简单表单）。 */
 function buildWorkloadYaml(d) {
@@ -450,7 +506,20 @@ const kspClicks = {
     go('k8s-workloads');
   },
   'ksp-topo-node': (el) => {
-    const kind = el.dataset.kind, name = el.dataset.name, ns = el.dataset.ns || '';
+    // 选中 / 取消选中：只做本地高亮，不跳转页面
+    const id = el.dataset.id || '';
+    if (!id) return;
+    KSP.state.topoSelected = KSP.state.topoSelected === id ? '' : id;
+    applyTopoHighlight();
+  },
+  'ksp-topo-clear': () => {
+    KSP.state.topoSelected = '';
+    applyTopoHighlight();
+  },
+
+  'ksp-topo-open': (el) => {
+    // 在对应列表页打开选中的资源
+    const kind = el.dataset.kind, name = el.dataset.name;
     if (!name) return;
     if (kind === 'pod') { go('k8s-pods'); return; }
     if (kind === 'node') { go('k8s-nodes'); return; }
@@ -503,7 +572,71 @@ const kspClicks = {
 };
 KSP.clicks = kspClicks;
 
+/* ============================ 拓扑高亮 ============================ */
+/**
+ * 应用拓扑选中高亮：
+ *   - 选中节点：.is-selected（描边加粗 + 阴影）
+ *   - 直接相邻节点：.is-related
+ *   - 关联边：.is-active（流动虚线动画，表示数据流向）
+ *   - 其余节点与边：.is-dim（淡出）
+ */
+function applyTopoHighlight() {
+  const wrap = document.querySelector('.ksp-topo-wrap');
+  if (!wrap) return;
+  const sel = KSP.state.topoSelected || '';
+  const nodes = wrap.querySelectorAll('.ksp-topo-node');
+  const edges = wrap.querySelectorAll('.ksp-topo-edge');
+  const info = wrap.querySelector('[data-role="selected-info"]');
+  let selectedName = '';
+
+  // 收集选中节点的直接邻居
+  const neighbors = new Set();
+  nodes.forEach((n) => {
+    const id = n.dataset.id || '';
+    if (id && id === sel) {
+      selectedName = n.dataset.name || id;
+      (n.dataset.related || '').split(',').filter(Boolean).forEach((x) => neighbors.add(x));
+    }
+  });
+
+  nodes.forEach((n) => {
+    n.classList.remove('is-selected', 'is-related', 'is-dim');
+    const id = n.dataset.id || '';
+    if (!sel) return;
+    if (id === sel) n.classList.add('is-selected');
+    else if (neighbors.has(id)) n.classList.add('is-related');
+    else n.classList.add('is-dim');
+  });
+
+  edges.forEach((e) => {
+    e.classList.remove('is-active', 'is-dim');
+    if (!sel) return;
+    const from = e.dataset.from || '', to = e.dataset.to || '';
+    if (from === sel || to === sel) e.classList.add('is-active');
+    else e.classList.add('is-dim');
+  });
+
+  if (info) info.textContent = selectedName ? ('已选中：' + selectedName + ' · 关联 ' + neighbors.size + ' 个资源') : '未选中';
+  const stat = wrap.querySelector('[data-role="topo-stat"]');
+  if (stat) {
+    const t = KSP.state.topology || {};
+    const total = (t.ingresses || []).length + (t.services || []).length + (t.workloads || []).length + (t.pods || []).length + (t.nodes || []).length;
+    const trimmed = KSP.state.topoTrimmed || {};
+    const capped = Object.keys(trimmed).reduce((a, k) => a + (trimmed[k] || 0), 0);
+    stat.textContent = total ? ('已渲染 ' + nodes.length + ' / ' + total + ' 个资源' + (capped ? '（每列最多 40 个，按连接数排序）' : '')) : '';
+  }
+  const clearBtn = wrap.querySelector('[data-action="ksp-topo-clear"]');
+  if (clearBtn) clearBtn.disabled = !sel;
+}
+
 /* 命名空间搜索 */
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.action === 'ksp-topo-full') {
+    KSP.state.topoFull = !!(e.target.checked);
+    refreshView();
+  }
+});
+
 document.addEventListener('input', (e) => {
   if (e.target && e.target.id === 'ksp-ns-search') {
     KSP.state.nsQuery = e.target.value;
@@ -514,18 +647,19 @@ document.addEventListener('input', (e) => {
   }
 });
 
-/* 挂载：拓扑节点的 title 提示（SVG 无内联 title 属性，用 <title> 子元素） */
+/* 挂载：拓扑节点的 title 提示 + 恢复选中高亮 */
 KSP.mount = (page) => {
-  if (page === 'k8s-topology') {
-    document.querySelectorAll('.ksp-topo-node').forEach((g) => {
-      if (g.querySelector('title')) return;
-      const t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      const kindText = String(g.dataset.kind || '');
-      const nameText = String(g.dataset.name || '');
-      t.textContent = kindText + ' · ' + nameText;
-      g.appendChild(t);
-    });
-  }
+  if (page !== 'k8s-topology') return;
+  document.querySelectorAll('.ksp-topo-node').forEach((g) => {
+    if (g.querySelector('title')) return;
+    const t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    const kindText = String(g.dataset.kind || '');
+    const nameText = String(g.dataset.name || '');
+    t.textContent = kindText + ' · ' + nameText + '（点击高亮关联资源）';
+    g.appendChild(t);
+  });
+  // 页面重新渲染后恢复之前选中的资源
+  applyTopoHighlight();
 };
 
 Object.assign(pages, { 'k8s-projects': k8sProjectsPage, 'k8s-project': k8sProjectPage, 'k8s-topology': k8sTopologyPage });

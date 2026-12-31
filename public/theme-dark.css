@@ -69,6 +69,14 @@ html[data-theme="dark"] .ksd-container-head{color:#e6edf3}
 html[data-theme="dark"] .ksp-topo-node rect{fill:#161b22!important}
 html[data-theme="dark"] .ksp-topo-label{fill:#e6edf3}
 html[data-theme="dark"] .ksp-topo-sub{fill:#6e7b89}
+html[data-theme="dark"] .ksp-topo-node.is-related rect:first-child{fill:#1f2a37}
+html[data-theme="dark"] .ksp-topo-node:hover rect:first-child{fill:#1c2531}
+html[data-theme="dark"] .ksp-topo-toolbar{background:#1c2531;border-bottom-color:#2a3038}
+html[data-theme="dark"] .ksp-topo-hint{color:#6e7b89}
+html[data-theme="dark"] .ksp-topo-stat{color:#6e7b89}
+html[data-theme="dark"] .ksp-topo-check{color:#8b98a5}
+html[data-theme="dark"] .ksp-topo-check input{accent-color:#58a6ff}
+html[data-theme="dark"] .ksp-topo-selected{color:#58a6ff}
 html[data-theme="dark"] .ksp-topo-legend,html[data-theme="dark"] .ksp-topo-foot{color:#8b98a5}
 html[data-theme="dark"] .ksp-topo-wrap{background:#161b22;border-color:#2a3038}
 html[data-theme="dark"] .k8s-toolbar{background:#161b22;border-color:#2a3038}
